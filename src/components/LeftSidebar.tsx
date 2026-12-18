@@ -402,7 +402,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <div
         className={
           mobileDrawerOpen
-            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#1A1A1F] border-t border-[#2F2F3C] rounded-t-2xl shadow-2xl gpu-layer lg:static lg:h-full lg:max-h-none lg:w-[288px] lg:rounded-none lg:shadow-none lg:border-t-0 overflow-hidden'
+            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#1A1A1F] border-t border-[#2F2F3C] rounded-t-2xl shadow-2xl gpu-layer mobile-sheet-enter lg:static lg:h-full lg:max-h-none lg:w-[288px] lg:rounded-none lg:shadow-none lg:border-t-0 overflow-hidden'
             : 'hidden lg:flex lg:w-[288px] lg:flex-col lg:h-full lg:bg-[#1A1A1F] overflow-hidden'
         }
       >

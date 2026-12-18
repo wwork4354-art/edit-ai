@@ -329,7 +329,7 @@ const MobileInspectorShell: React.FC<{
       <aside
         className={
           mobileOpen
-            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#18181C] border-t border-[#2E2E3A] rounded-t-2xl shadow-2xl gpu-layer lg:static lg:h-full lg:max-h-none lg:w-[292px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none overflow-hidden'
+            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#18181C] border-t border-[#2E2E3A] rounded-t-2xl shadow-2xl gpu-layer mobile-sheet-enter lg:static lg:h-full lg:max-h-none lg:w-[292px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none overflow-hidden'
             : 'hidden lg:flex lg:w-[292px] lg:shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex-col h-full overflow-hidden'
         }
       >

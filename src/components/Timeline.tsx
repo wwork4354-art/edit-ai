@@ -11,6 +11,7 @@ import {
   Maximize,
   Redo2,
   Scissors,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   Sticker,
@@ -143,6 +144,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [headersExpanded, setHeadersExpanded] = useState<boolean>(false);
   const headerSwipeStartXRef = useRef<number | null>(null);
   const movedRef = useRef<boolean>(false);
+  const lastTapAtRef = useRef<number>(0);
 
   const { throttled: throttledSeek, flush: flushSeek } = useRafThrottledCallback(
     (t: number) => onSeek(t)
@@ -158,6 +160,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     mode: 'move' | 'trimLeft' | 'trimRight' | 'scrub';
     clipId?: string;
     startClientX: number;
+    startClientY: number;
     origStart: number;
     origDuration: number;
     origTrimStart: number;
@@ -165,6 +168,16 @@ export const Timeline: React.FC<TimelineProps> = ({
   } | null>(null);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const activeClipForEdit =
+    selectedClip ||
+    clips.find(
+      (c) =>
+        c.trackType === 'video' &&
+        playheadTime >= c.startTime &&
+        playheadTime < c.startTime + c.duration
+    ) ||
+    clips[0] ||
+    null;
   const canKeyframeSelected = Boolean(selectedClip && selectedClip.trackType !== 'audio');
   const activeKeyframeAtPlayhead =
     selectedClip && canKeyframeSelected
@@ -216,6 +229,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     dragStateRef.current = {
       mode: 'scrub',
       startClientX: e.clientX,
+      startClientY: e.clientY,
       origStart: 0,
       origDuration: 0,
       origTrimStart: 0,
@@ -236,6 +250,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       mode,
       clipId: clip.id,
       startClientX: e.clientX,
+      startClientY: e.clientY,
       origStart: clip.startTime,
       origDuration: clip.duration,
       origTrimStart: clip.trimStart,
@@ -247,7 +262,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     const d = dragStateRef.current;
     if (!d) return;
 
-    if (Math.abs(e.clientX - d.startClientX) >= 5) {
+    if (Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) >= 10) {
       movedRef.current = true;
     }
 
@@ -290,17 +305,23 @@ export const Timeline: React.FC<TimelineProps> = ({
     flushSeek();
     flushClipUpdate();
     if (d && d.mode === 'move' && d.clipId && !movedRef.current) {
+      lastTapAtRef.current = performance.now();
       onTapClip?.(d.clipId);
     }
     dragStateRef.current = null;
-    movedRef.current = false;
+  };
+
+  const handlePointerCancelGlobal = () => {
+    flushSeek();
+    flushClipUpdate();
+    dragStateRef.current = null;
   };
 
   return (
     <section
       onPointerMove={handlePointerMoveGlobal}
       onPointerUp={handlePointerUpGlobal}
-      onPointerCancel={handlePointerUpGlobal}
+      onPointerCancel={handlePointerCancelGlobal}
       className="h-[195px] sm:h-[225px] lg:h-[278px] mb-14 lg:mb-0 shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
     >
       {/* Timeline Action Toolbar */}
@@ -370,6 +391,20 @@ export const Timeline: React.FC<TimelineProps> = ({
               }`}
             />
             <span className="hidden lg:inline">Keyframe</span>
+          </button>
+
+          <button
+            onClick={() => {
+              if (activeClipForEdit) {
+                onTapClip?.(activeClipForEdit.id);
+              }
+            }}
+            disabled={!activeClipForEdit}
+            title="Edit Clip (Basic, Mask, Enhance, Cutout, Speed, Anim)"
+            className="px-2 py-1 rounded text-xs font-semibold bg-[#00E5D4]/15 hover:bg-[#00E5D4]/25 text-[#00E5D4] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Edit Clip</span>
           </button>
 
           <button
@@ -606,6 +641,12 @@ export const Timeline: React.FC<TimelineProps> = ({
                         <React.Fragment key={clip.id}>
                           <div
                             onPointerDown={(e) => handleClipPointerDown(e, clip, 'move')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!movedRef.current && performance.now() - lastTapAtRef.current > 180) {
+                                onTapClip?.(clip.id);
+                              }
+                            }}
                             style={{ left, width, top: 3, bottom: 3 }}
                             className={`absolute rounded-md overflow-hidden border transition-shadow cursor-grab active:cursor-grabbing ${clipBg} ${
                               isSelected
