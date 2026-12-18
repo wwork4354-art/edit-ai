@@ -43,6 +43,24 @@ function getMaskCanvases(w: number, h: number): { comp: HTMLCanvasElement; shape
   return { comp: maskCanvas, shape: maskShapeCanvas };
 }
 
+export function releaseRendererBuffers() {
+  if (offscreenCanvas) {
+    offscreenCanvas.width = 0;
+    offscreenCanvas.height = 0;
+    offscreenCanvas = null;
+  }
+  if (maskCanvas) {
+    maskCanvas.width = 0;
+    maskCanvas.height = 0;
+    maskCanvas = null;
+  }
+  if (maskShapeCanvas) {
+    maskShapeCanvas.width = 0;
+    maskShapeCanvas.height = 0;
+    maskShapeCanvas = null;
+  }
+}
+
 function buildCssFilter(adj: ColorAdjustments, extraBlur = 0): string {
   const b = 1 + adj.brightness / 100;
   const c = 1 + adj.contrast / 100;
@@ -176,12 +194,13 @@ function buildFeatheredMaskedSource(
   drawable: CanvasImageSource,
   drawW: number,
   drawH: number,
-  clip: TimelineClip
+  clip: TimelineClip,
+  fastMode = false
 ): CanvasImageSource {
   const m = clip.mask;
   if (!m || m.shape === 'none' || m.feather <= 1) return drawable;
 
-  const maxDim = 680;
+  const maxDim = fastMode ? 320 : 620;
   const s = Math.min(1, maxDim / Math.max(drawW, drawH));
   const w = Math.max(24, Math.round(drawW * s));
   const h = Math.max(24, Math.round(drawH * s));
@@ -223,7 +242,8 @@ function drawMediaFit(
   extraOffsetX = 0,
   extraOffsetY = 0,
   extraScale = 1,
-  extraAlpha = 1
+  extraAlpha = 1,
+  fastMode = false
 ) {
   const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
@@ -243,8 +263,10 @@ function drawMediaFit(
   // Optional CapCut blurred background fill when clip is scaled down or moved on main track
   if (!isOverlay && clip.bgBlurBackdrop && (kf.scale < 0.98 || Math.abs(kf.x) > 0.02 || Math.abs(kf.y) > 0.02)) {
     ctx.save();
-    ctx.globalAlpha = alpha * 0.65;
-    ctx.filter = 'blur(24px) brightness(0.65)';
+    ctx.globalAlpha = alpha * (fastMode ? 0.35 : 0.65);
+    if (!fastMode) {
+      ctx.filter = 'blur(24px) brightness(0.65)';
+    }
     ctx.drawImage(source, 0, 0, canvasW, canvasH);
     ctx.filter = 'none';
     ctx.restore();
@@ -260,8 +282,8 @@ function drawMediaFit(
     clip.objectRemover
   );
   if (usePixelPipe) {
-    // Work at capped processing resolution for smooth 30-60fps scrubbing
-    const maxProc = 640;
+    // Work at capped proxy resolution in preview / Fast Mode for ultra-smooth playback
+    const maxProc = fastMode ? 300 : 560;
     const procScale = Math.min(1, maxProc / Math.max(srcW, srcH));
     const pw = Math.max(16, Math.round(srcW * procScale));
     const ph = Math.max(16, Math.round(srcH * procScale));
@@ -286,7 +308,7 @@ function drawMediaFit(
 
   const hasFeatheredMask = Boolean(clip.mask && clip.mask.shape !== 'none' && clip.mask.feather > 1);
   const maskedDrawable = hasFeatheredMask
-    ? buildFeatheredMaskedSource(finalDrawable, drawW, drawH, clip)
+    ? buildFeatheredMaskedSource(finalDrawable, drawW, drawH, clip, fastMode)
     : finalDrawable;
 
   const extraBlur = clip.effect === 'blur' ? 5 : 0;
@@ -375,7 +397,7 @@ function drawMediaFit(
       vy = 0.003 * strength;
     }
 
-    const steps = 4;
+    const steps = fastMode ? 2 : 4;
     for (let i = steps; i >= 1; i--) {
       const f = (i / steps) * (1.2 + strength * 1.4);
       drawSinglePass(
@@ -391,7 +413,7 @@ function drawMediaFit(
   // Primary sharp frame pass
   drawSinglePass(0, 0, 1, 0, alpha);
 
-  applyPostEffect(ctx, canvasW, canvasH, clip, localTime);
+  applyPostEffect(ctx, canvasW, canvasH, clip, localTime, fastMode);
 }
 
 function applyPostEffect(
@@ -399,7 +421,8 @@ function applyPostEffect(
   w: number,
   h: number,
   clip: TimelineClip,
-  localTime: number
+  localTime: number,
+  fastMode = false
 ) {
   const vig = Math.max(clip.adjustments.vignette, clip.effect === 'vignette' ? 68 : 0);
   if (vig > 0) {
@@ -416,7 +439,8 @@ function applyPostEffect(
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     const seed = Math.floor(localTime * 24);
-    for (let i = 0; i < 160; i++) {
+    const grainCount = fastMode ? 60 : 160;
+    for (let i = 0; i < grainCount; i++) {
       const rx = ((Math.sin(i * 12.9898 + seed) * 43758.5453) % 1 + 1) % 1;
       const ry = ((Math.sin(i * 78.233 + seed) * 19341.231) % 1 + 1) % 1;
       ctx.fillRect(rx * w, ry * h, 2.2, 2.2);
@@ -763,12 +787,14 @@ export function renderFrameToCanvas(
     selectedClipId?: string | null;
     showGuides?: boolean;
     isExporting?: boolean;
+    fastMode?: boolean;
     hiddenTracks?: Record<string, boolean>;
   } = {}
 ): RenderedBox[] {
   const boxes: RenderedBox[] = [];
   const scaleRatio = Math.min(width, height) / 720;
   const hidden = options.hiddenTracks || {};
+  const fastMode = Boolean(options.fastMode && !options.isExporting);
 
   // 1. Background
   ctx.save();
@@ -808,10 +834,10 @@ export function renderFrameToCanvas(
 
         if (trans.type === 'dissolve') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1, 1 - ease);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1, 1 - ease, fastMode);
           }
           if (activeEntry?.loaded) {
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, ease);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, ease, fastMode);
           }
         } else if (trans.type === 'fadeBlack' || trans.type === 'fadeWhite') {
           if (trans.type === 'fadeWhite') {
@@ -820,56 +846,56 @@ export function renderFrameToCanvas(
           }
           if (t < 0.5) {
             if (prevEntry?.loaded) {
-              drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1, 1 - t * 2);
+              drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1, 1 - t * 2, fastMode);
             }
           } else {
             if (activeEntry?.loaded) {
-              drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, (t - 0.5) * 2);
+              drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, (t - 0.5) * 2, fastMode);
             }
           }
         } else if (trans.type === 'slideLeft') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, -ease, 0, 1, 1);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, -ease, 0, 1, 1, fastMode);
           }
           if (activeEntry?.loaded) {
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 1 - ease, 0, 1, 1);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 1 - ease, 0, 1, 1, fastMode);
           }
         } else if (trans.type === 'slideRight') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, ease, 0, 1, 1);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, ease, 0, 1, 1, fastMode);
           }
           if (activeEntry?.loaded) {
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, ease - 1, 0, 1, 1);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, ease - 1, 0, 1, 1, fastMode);
           }
         } else if (trans.type === 'slideUp') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, -ease, 1, 1);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, -ease, 1, 1, fastMode);
           }
           if (activeEntry?.loaded) {
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 1 - ease, 1, 1);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 1 - ease, 1, 1, fastMode);
           }
         } else if (trans.type === 'zoomIn') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1 + ease * 0.4, 1 - ease);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1 + ease * 0.4, 1 - ease, fastMode);
           }
           if (activeEntry?.loaded) {
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 0.75 + ease * 0.25, ease);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 0.75 + ease * 0.25, ease, fastMode);
           }
         } else if (trans.type === 'wipeRight') {
           if (prevEntry?.loaded) {
-            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false);
+            drawMediaFit(ctx, prevEntry.element, width, height, prevClip, prevLocalTime, false, 0, 0, 1, 1, fastMode);
           }
           if (activeEntry?.loaded) {
             ctx.save();
             ctx.beginPath();
             ctx.rect(0, 0, width * ease, height);
             ctx.clip();
-            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false);
+            drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, 1, fastMode);
             ctx.restore();
           }
         }
       } else if (activeEntry?.loaded) {
-        drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false);
+        drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, 1, fastMode);
       }
     }
   }
@@ -889,7 +915,7 @@ export function renderFrameToCanvas(
       const entry = ov.mediaId ? mediaCache.get(ov.mediaId) : undefined;
       if (entry?.loaded) {
         const localTime = playheadTime - ov.startTime;
-        drawMediaFit(ctx, entry.element, width, height, ov, localTime, true);
+        drawMediaFit(ctx, entry.element, width, height, ov, localTime, true, 0, 0, 1, 1, fastMode);
         const kf = evaluateClipKeyframes(ov, localTime);
         const ow = width * 0.45 * kf.scale;
         const oh = height * 0.45 * kf.scale;

@@ -49,6 +49,7 @@ import {
   sortKeyframes,
   toggleKeyframeAtTime,
 } from '../utils/keyframes';
+import { useRafThrottledCallback } from '../utils/perf';
 
 interface InspectorPanelProps {
   selectedClip: TimelineClip | null;
@@ -58,6 +59,8 @@ interface InspectorPanelProps {
   bgColor: string;
   requestedTab?: InspectorTab | null;
   onClearRequestedTab?: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onQuickJump: (target: 'cutout' | 'chroma' | 'keyframes' | 'mask') => void;
   onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
   onDeleteClip: (clipId: string) => void;
@@ -94,44 +97,78 @@ const SliderRow: React.FC<SliderRowProps> = ({
   hasKeyframes = false,
   onToggleKeyframe,
   onChange,
-}) => (
-  <div className="space-y-1.5">
-    <div className="flex items-center justify-between text-[11px]">
-      <span className="text-[#9CA1B0] font-medium">{label}</span>
-      <div className="flex items-center gap-1.5">
-        <span className="font-mono tabular-nums text-[#E2E4E9]">
-          {Number.isInteger(step) ? Math.round(value) : value.toFixed(2)}
-          {unit}
-        </span>
-        {onToggleKeyframe && (
-          <button
-            type="button"
-            onClick={onToggleKeyframe}
-            title={keyframeActive ? 'Remove keyframe at playhead' : 'Add keyframe at playhead'}
-            className={`p-0.5 rounded transition-colors cursor-pointer ${
-              keyframeActive
-                ? 'text-[#00E5D4] bg-[#00E5D4]/15'
-                : hasKeyframes
-                  ? 'text-amber-400 hover:bg-[#262630]'
-                  : 'text-[#6E7382] hover:text-[#00E5D4] hover:bg-[#262630]'
-            }`}
-          >
-            <Diamond className={`w-3 h-3 ${keyframeActive ? 'fill-[#00E5D4]' : ''}`} />
-          </button>
-        )}
+}) => {
+  const [localVal, setLocalVal] = useState(value);
+  const draggingRef = React.useRef(false);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      setLocalVal(value);
+    }
+  }, [value]);
+
+  const { throttled, flush } = useRafThrottledCallback((nextVal: number) => {
+    onChange(nextVal);
+  });
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="text-[#9CA1B0] font-medium">{label}</span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono tabular-nums text-[#E2E4E9]">
+            {Number.isInteger(step) ? Math.round(localVal) : localVal.toFixed(2)}
+            {unit}
+          </span>
+          {onToggleKeyframe && (
+            <button
+              type="button"
+              onClick={onToggleKeyframe}
+              title={keyframeActive ? 'Remove keyframe at playhead' : 'Add keyframe at playhead'}
+              className={`p-0.5 rounded transition-colors cursor-pointer ${
+                keyframeActive
+                  ? 'text-[#00E5D4] bg-[#00E5D4]/15'
+                  : hasKeyframes
+                    ? 'text-amber-400 hover:bg-[#262630]'
+                    : 'text-[#6E7382] hover:text-[#00E5D4] hover:bg-[#262630]'
+              }`}
+            >
+              <Diamond className={`w-3 h-3 ${keyframeActive ? 'fill-[#00E5D4]' : ''}`} />
+            </button>
+          )}
+        </div>
       </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={localVal}
+        onPointerDown={() => {
+          draggingRef.current = true;
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onBlur={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onChange={(e) => {
+          const next = parseFloat(e.target.value);
+          setLocalVal(next);
+          throttled(next);
+        }}
+        className="w-full studio-slider"
+      />
     </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="w-full studio-slider"
-    />
-  </div>
-);
+  );
+};
 
 interface KeyframeControlsProps {
   clip: TimelineClip;
@@ -275,6 +312,55 @@ const KeyframeControls: React.FC<KeyframeControlsProps> = ({
   );
 };
 
+const MobileInspectorShell: React.FC<{
+  mobileOpen: boolean;
+  onCloseMobile?: () => void;
+  children: React.ReactNode;
+}> = ({ mobileOpen, onCloseMobile, children }) => {
+  const startYRef = React.useRef<number | null>(null);
+  return (
+    <>
+      {mobileOpen && (
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+        />
+      )}
+      <aside
+        className={
+          mobileOpen
+            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#18181C] border-t border-[#2E2E3A] rounded-t-2xl shadow-2xl gpu-layer lg:static lg:h-full lg:max-h-none lg:w-[292px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:shadow-none overflow-hidden'
+            : 'hidden lg:flex lg:w-[292px] lg:shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex-col h-full overflow-hidden'
+        }
+      >
+        {mobileOpen && (
+          <div
+            onPointerDown={(e) => {
+              startYRef.current = e.clientY;
+            }}
+            onPointerMove={(e) => {
+              if (startYRef.current !== null && e.clientY - startYRef.current > 40) {
+                startYRef.current = null;
+                onCloseMobile?.();
+              }
+            }}
+            onPointerUp={() => {
+              startYRef.current = null;
+            }}
+            onPointerCancel={() => {
+              startYRef.current = null;
+            }}
+            className="lg:hidden flex justify-center pt-1.5 pb-0.5 shrink-0 touch-none cursor-grab"
+          >
+            <span className="w-10 h-1 rounded-full bg-[#3E3E4B]" />
+          </div>
+        )}
+        {children}
+      </aside>
+    </>
+  );
+};
+
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   selectedClip,
   playheadTime,
@@ -283,6 +369,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   bgColor,
   requestedTab,
   onClearRequestedTab,
+  mobileOpen = false,
+  onCloseMobile,
   onQuickJump,
   onUpdateClip,
   onDeleteClip,
@@ -305,10 +393,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   if (!selectedClip) {
     return (
-      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
-        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center gap-2 shrink-0">
-          <Sliders className="w-3.5 h-3.5 text-[#00E5D4]" />
-          <h2 className="text-xs font-semibold text-white">Canvas & Project</h2>
+      <aside className="hidden lg:flex lg:w-[292px] lg:shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex-col h-full overflow-hidden">
+        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <Sliders className="w-3.5 h-3.5 text-[#00E5D4]" />
+            <h2 className="text-xs font-semibold text-white">Canvas & Project</h2>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-5">
@@ -454,16 +544,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     };
 
     return (
-      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
-        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+      <MobileInspectorShell mobileOpen={mobileOpen} onCloseMobile={onCloseMobile}>
+        <div className="h-9 lg:h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold text-amber-400">Text Inspector</h2>
-          <button
-            onClick={() => onDeleteClip(selectedClip.id)}
-            title="Delete Text Clip"
-            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onDeleteClip(selectedClip.id)}
+              title="Delete Text Clip"
+              className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="lg:hidden p-1 rounded text-[#8F94A3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
@@ -671,7 +771,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             />
           </div>
         </div>
-      </aside>
+      </MobileInspectorShell>
     );
   }
 
@@ -679,15 +779,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   if (selectedClip.trackType === 'sticker' && selectedClip.stickerData && evalTf) {
     const sd = selectedClip.stickerData;
     return (
-      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
-        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+      <MobileInspectorShell mobileOpen={mobileOpen} onCloseMobile={onCloseMobile}>
+        <div className="h-9 lg:h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold text-pink-400">Sticker Inspector</h2>
-          <button
-            onClick={() => onDeleteClip(selectedClip.id)}
-            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onDeleteClip(selectedClip.id)}
+              className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="lg:hidden p-1 rounded text-[#8F94A3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
@@ -777,24 +887,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             }
           />
         </div>
-      </aside>
+      </MobileInspectorShell>
     );
   }
 
   // AUDIO INSPECTOR
   if (selectedClip.trackType === 'audio') {
     return (
-      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
-        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+      <MobileInspectorShell mobileOpen={mobileOpen} onCloseMobile={onCloseMobile}>
+        <div className="h-9 lg:h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold text-emerald-400 truncate pr-2">
             Audio · {selectedClip.name}
           </h2>
-          <button
-            onClick={() => onDeleteClip(selectedClip.id)}
-            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => onDeleteClip(selectedClip.id)}
+              className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="lg:hidden p-1 rounded text-[#8F94A3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
@@ -878,7 +998,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           </div>
         </div>
-      </aside>
+      </MobileInspectorShell>
     );
   }
 
@@ -898,18 +1018,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const mask = selectedClip.mask || { shape: 'none', feather: 6, invert: false };
 
   return (
-    <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
-      <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+    <MobileInspectorShell mobileOpen={mobileOpen} onCloseMobile={onCloseMobile}>
+      <div className="h-9 lg:h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
         <h2 className="text-xs font-semibold text-[#00E5D4] truncate pr-2">
           {selectedClip.trackType === 'overlay' ? 'Overlay' : 'Video'} · {selectedClip.name}
         </h2>
-        <button
-          onClick={() => onDeleteClip(selectedClip.id)}
-          title="Delete Clip"
-          className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => onDeleteClip(selectedClip.id)}
+            title="Delete Clip"
+            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+          {onCloseMobile && (
+            <button
+              onClick={onCloseMobile}
+              className="lg:hidden p-1 rounded text-[#8F94A3] hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Sub-tabs */}
@@ -1769,6 +1899,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </>
         )}
       </div>
-    </aside>
+    </MobileInspectorShell>
   );
 };

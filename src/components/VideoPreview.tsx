@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Grid,
   Maximize2,
@@ -10,6 +10,7 @@ import {
   StepForward,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { ASPECT_RATIOS } from '../data/presets';
 import { AspectRatio, MediaItem, TimelineClip } from '../types/editor';
@@ -24,6 +25,7 @@ import {
   evaluateClipKeyframes,
   getLocalTimeForClip,
 } from '../utils/keyframes';
+import { useRafThrottledCallback } from '../utils/perf';
 
 interface VideoPreviewProps {
   clips: TimelineClip[];
@@ -32,6 +34,7 @@ interface VideoPreviewProps {
   playheadTime: number;
   totalDuration: number;
   isPlaying: boolean;
+  fastMode: boolean;
   aspectRatio: AspectRatio;
   fps: number;
   bgColor: string;
@@ -40,6 +43,7 @@ interface VideoPreviewProps {
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onSelectClip: (clipId: string | null) => void;
+  onTapClip?: (clipId: string) => void;
   onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
   onChangeAspectRatio: (ar: AspectRatio) => void;
   onToggleMasterMute: () => void;
@@ -52,6 +56,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   playheadTime,
   totalDuration,
   isPlaying,
+  fastMode,
   aspectRatio,
   fps,
   bgColor,
@@ -60,6 +65,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   onTogglePlay,
   onSeek,
   onSelectClip,
+  onTapClip,
   onUpdateClip,
   onChangeAspectRatio,
   onToggleMasterMute,
@@ -70,16 +76,38 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const boxesRef = useRef<RenderedBox[]>([]);
 
   const [showGuides, setShowGuides] = useState(false);
-  const [stageSize, setStageSize] = useState({ width: 640, height: 360 });
+  const [stageSize, setStageSize] = useState({ width: 520, height: 292 });
   const dragRef = useRef<{
     clipId: string;
     startClientX: number;
     startClientY: number;
     origX: number;
     origY: number;
+    moved: boolean;
   } | null>(null);
 
   const ratioSpec = ASPECT_RATIOS[aspectRatio];
+
+  // Smart proxy resolution during live preview & scrubbing (Full HD stays untouched for Export)
+  const proxySize = useMemo(() => {
+    const maxPreviewDim = fastMode ? 540 : 880;
+    const scale = Math.min(fastMode ? 0.55 : 0.78, maxPreviewDim / Math.max(ratioSpec.width, ratioSpec.height));
+    const pw = Math.max(240, Math.round((ratioSpec.width * scale) / 2) * 2);
+    const ph = Math.max(200, Math.round((ratioSpec.height * scale) / 2) * 2);
+    return { width: pw, height: ph };
+  }, [ratioSpec.width, ratioSpec.height, fastMode]);
+
+  const { throttled: throttledUpdatePos, flush: flushPos } = useRafThrottledCallback(
+    (clipId: string, nx: number, ny: number) => {
+      const clip = clips.find((c) => c.id === clipId);
+      if (!clip) return;
+      onUpdateClip(
+        clipId,
+        applyTransformPatch(clip, playheadTime, { x: nx, y: ny }),
+        false
+      );
+    }
+  );
 
   // Fit canvas cleanly within available stage space
   useEffect(() => {
@@ -88,8 +116,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      const padW = Math.max(120, rect.width - 24);
-      const padH = Math.max(120, rect.height - 20);
+      const padW = Math.max(120, rect.width - 16);
+      const padH = Math.max(110, rect.height - 12);
       const targetRatio = ratioSpec.width / ratioSpec.height;
       let w = padW;
       let h = w / targetRatio;
@@ -106,11 +134,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     return () => ro.disconnect();
   }, [ratioSpec.width, ratioSpec.height]);
 
-  // Render canvas frame whenever state updates
+  // Render proxy canvas frame whenever state updates
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
     boxesRef.current = renderFrameToCanvas(
@@ -126,9 +154,21 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         selectedClipId,
         showGuides,
         isExporting: false,
+        fastMode,
       }
     );
-  }, [playheadTime, clips, mediaItems, mediaCache, bgColor, selectedClipId, showGuides, stageSize]);
+  }, [
+    playheadTime,
+    clips,
+    mediaItems,
+    mediaCache,
+    bgColor,
+    selectedClipId,
+    showGuides,
+    stageSize,
+    proxySize,
+    fastMode,
+  ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -137,7 +177,6 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
     const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
 
-    // Hit-test topmost interactive box (reverse order)
     const boxes = boxesRef.current;
     let hit: RenderedBox | null = null;
     for (let i = boxes.length - 1; i >= 0; i--) {
@@ -160,17 +199,22 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           startClientY: e.clientY,
           origX: kf.x,
           origY: kf.y,
+          moved: false,
         };
       }
     } else {
-      // Check if main video clip is under playhead
       const activeMain = clips.find(
         (c) =>
           c.trackType === 'video' &&
           playheadTime >= c.startTime &&
           playheadTime < c.startTime + c.duration
       );
-      onSelectClip(activeMain ? activeMain.id : null);
+      if (activeMain) {
+        onSelectClip(activeMain.id);
+        onTapClip?.(activeMain.id);
+      } else {
+        onSelectClip(null);
+      }
     }
   };
 
@@ -178,8 +222,12 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     const drag = dragRef.current;
     const canvas = canvasRef.current;
     if (!drag || !canvas) return;
-    const clip = clips.find((c) => c.id === drag.clipId);
-    if (!clip) return;
+    if (
+      Math.abs(e.clientX - drag.startClientX) >= 5 ||
+      Math.abs(e.clientY - drag.startClientY) >= 5
+    ) {
+      drag.moved = true;
+    }
     const rect = canvas.getBoundingClientRect();
     const dx = (e.clientX - drag.startClientX) / rect.width;
     const dy = (e.clientY - drag.startClientY) / rect.height;
@@ -187,23 +235,20 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     let nx = drag.origX + dx;
     let ny = drag.origY + dy;
 
-    // Snap gently to center lines
     if (Math.abs(nx) < 0.015) nx = 0;
     if (Math.abs(ny) < 0.015) ny = 0;
 
-    onUpdateClip(
-      drag.clipId,
-      applyTransformPatch(clip, playheadTime, {
-        x: Number(nx.toFixed(3)),
-        y: Number(ny.toFixed(3)),
-      }),
-      false
-    );
+    throttledUpdatePos(drag.clipId, Number(nx.toFixed(3)), Number(ny.toFixed(3)));
   };
 
   const handlePointerUp = () => {
     if (dragRef.current) {
+      const { moved, clipId } = dragRef.current;
+      flushPos();
       dragRef.current = null;
+      if (!moved) {
+        onTapClip?.(clipId);
+      }
     }
   };
 
@@ -230,11 +275,19 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   return (
     <section
       ref={containerRef}
-      className="flex-1 min-w-0 flex flex-col bg-[#121215] select-none overflow-hidden"
+      className="flex-1 min-w-0 min-h-[210px] sm:min-h-[260px] lg:min-h-0 flex flex-col bg-[#121215] select-none overflow-hidden"
     >
       {/* Top Preview Mini-Header */}
-      <div className="h-9 px-3 border-b border-[#22222A] flex items-center justify-between shrink-0 bg-[#151519]">
-        <span className="text-[11px] font-medium text-[#8F94A3]">Player</span>
+      <div className="h-8 sm:h-9 px-3 border-b border-[#22222A] flex items-center justify-between shrink-0 bg-[#151519]">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-medium text-[#8F94A3]">Player</span>
+          {fastMode && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-300/90">
+              <Zap className="w-2.5 h-2.5 fill-amber-300" />
+              {proxySize.width}×{proxySize.height}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => setShowGuides((s) => !s)}
@@ -266,36 +319,36 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       {/* Canvas Stage */}
       <div
         ref={stageRef}
-        className="flex-1 min-h-0 flex items-center justify-center p-3 bg-[#0D0D10] relative overflow-hidden"
+        className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 bg-[#0D0D10] relative overflow-hidden"
       >
         <div
           style={{ width: stageSize.width, height: stageSize.height }}
-          className="relative shadow-2xl ring-1 ring-[#2B2B35] bg-black overflow-hidden"
+          className="gpu-layer relative shadow-2xl ring-1 ring-[#2B2B35] bg-black overflow-hidden"
         >
           <canvas
             ref={canvasRef}
-            width={ratioSpec.width}
-            height={ratioSpec.height}
+            width={proxySize.width}
+            height={proxySize.height}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onWheel={handleWheel}
-            className="w-full h-full block cursor-move"
+            className="gpu-layer w-full h-full block cursor-move touch-none"
           />
         </div>
       </div>
 
       {/* Transport Bar */}
-      <div className="h-11 px-3 border-t border-[#22222A] bg-[#16161B] flex items-center justify-between gap-3 shrink-0">
+      <div className="h-10 sm:h-11 px-2.5 sm:px-3 border-t border-[#22222A] bg-[#16161B] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         {/* Timecode */}
-        <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums min-w-[140px]">
+        <div className="flex items-center gap-1 font-mono text-[11px] sm:text-xs tabular-nums min-w-[96px] sm:min-w-[140px]">
           <span className="text-[#00E5D4] font-semibold">{formatTimecode(playheadTime)}</span>
           <span className="text-[#525666]">/</span>
-          <span className="text-[#8F94A3]">{formatTimecode(totalDuration)}</span>
+          <span className="text-[#8F94A3] hidden xs:inline sm:inline">{formatTimecode(totalDuration)}</span>
         </div>
 
         {/* Playback Buttons */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1">
           <button
             onClick={() => onSeek(0)}
             title="Jump to Start"
@@ -306,7 +359,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           <button
             onClick={() => onSeek(Math.max(0, playheadTime - 1 / fps))}
             title="Previous Frame"
-            className="p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer"
+            className="hidden sm:inline-flex p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer"
           >
             <StepBack className="w-3.5 h-3.5" />
           </button>
@@ -326,7 +379,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           <button
             onClick={() => onSeek(Math.min(totalDuration, playheadTime + 1 / fps))}
             title="Next Frame"
-            className="p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer"
+            className="hidden sm:inline-flex p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer"
           >
             <StepForward className="w-3.5 h-3.5" />
           </button>
@@ -340,12 +393,12 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         </div>
 
         {/* Aspect Ratio & Fullscreen */}
-        <div className="flex items-center gap-2 min-w-[140px] justify-end">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-[90px] sm:min-w-[140px] justify-end">
           <select
             value={aspectRatio}
             onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)}
             aria-label="Canvas Aspect Ratio"
-            className="bg-[#22222A] border border-[#32323E] text-xs font-medium text-[#E2E4E9] rounded px-2 py-1 outline-none hover:border-[#00E5D4] cursor-pointer"
+            className="bg-[#22222A] border border-[#32323E] text-[11px] sm:text-xs font-medium text-[#E2E4E9] rounded px-1.5 sm:px-2 py-1 outline-none hover:border-[#00E5D4] cursor-pointer max-w-[100px] sm:max-w-none"
           >
             {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((ar) => (
               <option key={ar} value={ar}>

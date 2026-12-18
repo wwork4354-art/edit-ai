@@ -59,10 +59,13 @@ import {
   VoiceEffectId,
 } from '../types/editor';
 import { audioEngine } from '../utils/audioSynth';
+import { useRafThrottledCallback } from '../utils/perf';
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
+  mobileDrawerOpen?: boolean;
+  onToggleMobileDrawer?: (open: boolean) => void;
   mediaItems: MediaItem[];
   activeVisualClip: TimelineClip | null;
   activeAudioClip: TimelineClip | null;
@@ -102,19 +105,79 @@ const RAIL_TABS: { id: SidebarTab; label: string; Icon: React.FC<{ className?: s
   { id: 'audio', label: 'Audio', Icon: AudioLines },
   { id: 'text', label: 'Text', Icon: Type },
   { id: 'stickers', label: 'Stickers', Icon: Sticker },
-  { id: 'effects', label: 'Effects', Icon: Wand2 },
-  { id: 'transitions', label: 'Trans.', Icon: Blend },
+  { id: 'cutout', label: 'Cutout', Icon: ScissorsLineDashed },
   { id: 'filters', label: 'Filters', Icon: Palette },
   { id: 'enhance', label: 'Enhance', Icon: Activity },
+  { id: 'effects', label: 'Effects', Icon: Wand2 },
+  { id: 'transitions', label: 'Trans.', Icon: Blend },
   { id: 'dress', label: 'Dress', Icon: Shirt },
-  { id: 'cutout', label: 'Cutout', Icon: ScissorsLineDashed },
 ];
 
 const QUICK_SONG_MOODS = ['Hindi', 'Phonk', 'Lo-Fi', 'Punjabi', 'Sad', 'Party', 'Aesthetic'];
 
+const SidebarSlider: React.FC<{
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix?: string;
+  onChange: (val: number) => void;
+}> = ({ label, value, min, max, suffix = '%', onChange }) => {
+  const [localVal, setLocalVal] = useState(value);
+  const draggingRef = useRef(false);
+  const { throttled, flush } = useRafThrottledCallback(onChange);
+
+  React.useEffect(() => {
+    if (!draggingRef.current) {
+      setLocalVal(value);
+    }
+  }, [value]);
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[10px] text-[#9CA1B0]">
+        <span>{label}</span>
+        <span className="font-mono text-white">
+          {localVal}
+          {suffix}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={localVal}
+        onPointerDown={() => {
+          draggingRef.current = true;
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onBlur={() => {
+          draggingRef.current = false;
+          flush();
+        }}
+        onChange={(e) => {
+          const v = parseInt(e.target.value, 10);
+          setLocalVal(v);
+          throttled(v);
+        }}
+        className="w-full studio-slider"
+      />
+    </div>
+  );
+};
+
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   activeTab,
   onSelectTab,
+  mobileDrawerOpen = false,
+  onToggleMobileDrawer,
   mediaItems,
   activeVisualClip,
   activeAudioClip,
@@ -161,6 +224,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [captionStyleId, setCaptionStyleId] = useState<string>('karaoke-cyan');
   const [customCaptionInput, setCustomCaptionInput] = useState<string>('');
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
 
   const flashStatus = (msg: string) => {
     setAiStatusMsg(msg);
@@ -295,49 +359,104 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   };
 
   return (
-    <aside className="flex h-full shrink-0 border-r border-[#2A2A32] bg-[#18181C]">
-      {/* Vertical Icon Rail */}
-      <nav className="w-16 bg-[#141418] border-r border-[#25252D] flex flex-col items-center py-2 gap-0.5 overflow-y-auto shrink-0">
+    <aside className="lg:order-1 flex lg:flex-row lg:h-full shrink-0 lg:border-r lg:border-[#2A2A32] bg-[#18181C]">
+      {/* Backdrop when mobile sheet is open */}
+      {mobileDrawerOpen && (
+        <div
+          onClick={() => onToggleMobileDrawer?.(false)}
+          className="fixed inset-0 z-30 bg-black/45 lg:hidden"
+        />
+      )}
+
+      {/* Sleek scrollable bottom toolbar on mobile (<lg), vertical icon rail on desktop (>=lg) */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 h-14 bg-[#141418] border-t border-[#262630] flex flex-row items-center px-2 gap-1 overflow-x-auto touch-scroll-x no-scrollbar lg:static lg:w-16 lg:h-full lg:border-t-0 lg:border-r lg:border-[#25252D] lg:flex-col lg:px-0 lg:py-2 lg:gap-0.5 lg:overflow-y-auto shrink-0">
         {RAIL_TABS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (
             <button
               key={id}
-              onClick={() => onSelectTab(id)}
-              className={`w-13 py-2 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
-                active
-                  ? 'bg-[#00E5D4]/12 text-[#00E5D4]'
-                  : 'text-[#8F94A3] hover:text-white hover:bg-[#222229]'
+              onClick={() => {
+                if (active && mobileDrawerOpen) {
+                  onToggleMobileDrawer?.(false);
+                } else {
+                  onSelectTab(id);
+                  onToggleMobileDrawer?.(true);
+                }
+              }}
+              className={`min-w-[54px] lg:w-13 h-10 lg:h-auto lg:py-2 px-1.5 lg:px-0 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                active && mobileDrawerOpen
+                  ? 'bg-[#00E5D4]/15 text-[#00E5D4]'
+                  : active
+                    ? 'lg:bg-[#00E5D4]/12 lg:text-[#00E5D4] text-[#C8CCD6] hover:text-white hover:bg-[#222229]'
+                    : 'text-[#8F94A3] hover:text-white hover:bg-[#222229]'
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span className="text-[10px] font-medium leading-none">{label}</span>
+              <span className="text-[10px] font-medium leading-none whitespace-nowrap">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Resource Browser Drawer */}
-      <div className="w-[288px] flex flex-col h-full bg-[#1A1A1F] overflow-hidden">
-        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
-          <h2 className="text-xs font-semibold text-white tracking-wide">
-            {activeTab === 'audio'
-              ? 'Music & Songs'
-              : activeTab === 'aitools'
-                ? 'AI Magic Studio (Offline)'
-                : activeTab === 'templates'
-                  ? 'Viral Templates'
-                  : RAIL_TABS.find((t) => t.id === activeTab)?.label}
-          </h2>
-          {(activeTab === 'media' || activeTab === 'audio') && (
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#00E5D4]/15 hover:bg-[#00E5D4]/25 text-[#00E5D4] text-[11px] font-semibold transition-colors cursor-pointer"
-            >
-              <Upload className="w-3 h-3" />
-              Import
-            </button>
-          )}
+      {/* Resource Browser Drawer: swipe-down bottom sheet on mobile, docked drawer on desktop */}
+      <div
+        className={
+          mobileDrawerOpen
+            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#1A1A1F] border-t border-[#2F2F3C] rounded-t-2xl shadow-2xl gpu-layer lg:static lg:h-full lg:max-h-none lg:w-[288px] lg:rounded-none lg:shadow-none lg:border-t-0 overflow-hidden'
+            : 'hidden lg:flex lg:w-[288px] lg:flex-col lg:h-full lg:bg-[#1A1A1F] overflow-hidden'
+        }
+      >
+        {/* Mobile Swipe-Down Handle + Header */}
+        <div
+          onPointerDown={(e) => {
+            swipeStartYRef.current = e.clientY;
+          }}
+          onPointerMove={(e) => {
+            if (swipeStartYRef.current !== null && e.clientY - swipeStartYRef.current > 42) {
+              swipeStartYRef.current = null;
+              onToggleMobileDrawer?.(false);
+            }
+          }}
+          onPointerUp={() => {
+            swipeStartYRef.current = null;
+          }}
+          onPointerCancel={() => {
+            swipeStartYRef.current = null;
+          }}
+          className="border-b border-[#26262E] shrink-0 touch-none lg:touch-auto"
+        >
+          <div className="lg:hidden flex justify-center pt-1.5 pb-0.5 cursor-grab">
+            <span className="w-10 h-1 rounded-full bg-[#3E3E4B]" />
+          </div>
+          <div className="h-9 lg:h-10 px-3.5 flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-white tracking-wide">
+              {activeTab === 'audio'
+                ? 'Music & Songs'
+                : activeTab === 'aitools'
+                  ? 'AI Magic Studio (Offline)'
+                  : activeTab === 'templates'
+                    ? 'Viral Templates'
+                    : RAIL_TABS.find((t) => t.id === activeTab)?.label}
+            </h2>
+            <div className="flex items-center gap-1.5">
+              {(activeTab === 'media' || activeTab === 'audio') && (
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#00E5D4]/15 hover:bg-[#00E5D4]/25 text-[#00E5D4] text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Import
+                </button>
+              )}
+              <button
+                onClick={() => onToggleMobileDrawer?.(false)}
+                className="lg:hidden p-1.5 rounded-md hover:bg-[#2A2A34] text-[#9CA1B0] hover:text-white cursor-pointer"
+                title="Close drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
 
         <input
@@ -1289,39 +1408,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px] text-[#9CA1B0]">
-                    <span>Intensity (Tolerance)</span>
-                    <span className="font-mono text-white">{chroma.similarity}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={100}
-                    value={chroma.similarity}
-                    onChange={(e) =>
-                      onUpdateChromaKey({ enabled: true, similarity: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full studio-slider"
-                  />
-                </div>
+                <SidebarSlider
+                  label="Intensity (Tolerance)"
+                  min={5}
+                  max={100}
+                  value={chroma.similarity}
+                  onChange={(v) => onUpdateChromaKey({ enabled: true, similarity: v })}
+                />
 
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px] text-[#9CA1B0]">
-                    <span>Shadow / Edge Feather</span>
-                    <span className="font-mono text-white">{chroma.feather}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={chroma.feather}
-                    onChange={(e) =>
-                      onUpdateChromaKey({ enabled: true, feather: parseInt(e.target.value, 10) })
-                    }
-                    className="w-full studio-slider"
-                  />
-                </div>
+                <SidebarSlider
+                  label="Shadow / Edge Feather"
+                  min={0}
+                  max={100}
+                  value={chroma.feather}
+                  onChange={(v) => onUpdateChromaKey({ enabled: true, feather: v })}
+                />
               </div>
 
               {/* Section 3: Magic Brush / Object Remover */}

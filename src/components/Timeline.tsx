@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   AudioLines,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Diamond,
   Film,
@@ -23,6 +25,7 @@ import {
 import { MediaItem, TimelineClip, TrackType } from '../types/editor';
 import { formatTimecode } from '../utils/canvasRenderer';
 import { findKeyframeNearTime, getLocalTimeForClip } from '../utils/keyframes';
+import { useRafThrottledCallback } from '../utils/perf';
 
 interface TimelineProps {
   clips: TimelineClip[];
@@ -49,6 +52,7 @@ interface TimelineProps {
   onDropMediaToTrack: (mediaId: string, trackType: TrackType, startTime: number) => void;
   onOpenTransitionForClip: (clipId: string) => void;
   onToggleKeyframe: () => void;
+  onTapClip?: (clipId: string) => void;
 }
 
 const TRACK_CONFIG: {
@@ -132,9 +136,23 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDropMediaToTrack,
   onOpenTransitionForClip,
   onToggleKeyframe,
+  onTapClip,
 }) => {
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const [mutedTracks, setMutedTracks] = useState<Record<string, boolean>>({});
+  const [headersExpanded, setHeadersExpanded] = useState<boolean>(false);
+  const headerSwipeStartXRef = useRef<number | null>(null);
+  const movedRef = useRef<boolean>(false);
+
+  const { throttled: throttledSeek, flush: flushSeek } = useRafThrottledCallback(
+    (t: number) => onSeek(t)
+  );
+  const { throttled: throttledClipUpdate, flush: flushClipUpdate } = useRafThrottledCallback(
+    (clipId: string, patch: Partial<TimelineClip>) => onUpdateClip(clipId, patch, false)
+  );
+  const { throttled: throttledZoom, flush: flushZoom } = useRafThrottledCallback(
+    (px: number) => onChangeZoom(px)
+  );
 
   const dragStateRef = useRef<{
     mode: 'move' | 'trimLeft' | 'trimRight' | 'scrub';
@@ -211,6 +229,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     mode: 'move' | 'trimLeft' | 'trimRight'
   ) => {
     e.stopPropagation();
+    movedRef.current = false;
     onSelectClip(clip.id);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragStateRef.current = {
@@ -228,9 +247,13 @@ export const Timeline: React.FC<TimelineProps> = ({
     const d = dragStateRef.current;
     if (!d) return;
 
+    if (Math.abs(e.clientX - d.startClientX) >= 5) {
+      movedRef.current = true;
+    }
+
     if (d.mode === 'scrub') {
       const t = clientXToTime(e.clientX);
-      onSeek(Number(t.toFixed(3)));
+      throttledSeek(Number(t.toFixed(3)));
       return;
     }
 
@@ -240,7 +263,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     if (d.mode === 'move') {
       const rawStart = Math.max(0, d.origStart + deltaSec);
       const snappedStart = snapTimeValue(rawStart, d.clipId);
-      onUpdateClip(d.clipId, { startTime: snappedStart }, false);
+      throttledClipUpdate(d.clipId, { startTime: snappedStart });
     } else if (d.mode === 'trimLeft') {
       const maxDelta = d.origDuration - 0.25;
       const minDelta = -Math.min(d.origStart, d.origTrimStart);
@@ -248,32 +271,40 @@ export const Timeline: React.FC<TimelineProps> = ({
       const newStart = Number((d.origStart + clampedDelta).toFixed(3));
       const newDuration = Number((d.origDuration - clampedDelta).toFixed(3));
       const newTrim = Number((d.origTrimStart + clampedDelta).toFixed(3));
-      onUpdateClip(
-        d.clipId,
-        { startTime: newStart, duration: newDuration, trimStart: Math.max(0, newTrim) },
-        false
-      );
+      throttledClipUpdate(d.clipId, {
+        startTime: newStart,
+        duration: newDuration,
+        trimStart: Math.max(0, newTrim),
+      });
     } else if (d.mode === 'trimRight') {
       const maxDur = Math.max(0.5, d.sourceDuration - d.origTrimStart);
       const rawEnd = Math.max(d.origStart + 0.25, Math.min(d.origStart + maxDur, d.origStart + d.origDuration + deltaSec));
       const snappedEnd = snapTimeValue(rawEnd, d.clipId);
       const newDur = Math.max(0.25, Number((snappedEnd - d.origStart).toFixed(3)));
-      onUpdateClip(d.clipId, { duration: newDur }, false);
+      throttledClipUpdate(d.clipId, { duration: newDur });
     }
   };
 
   const handlePointerUpGlobal = () => {
+    const d = dragStateRef.current;
+    flushSeek();
+    flushClipUpdate();
+    if (d && d.mode === 'move' && d.clipId && !movedRef.current) {
+      onTapClip?.(d.clipId);
+    }
     dragStateRef.current = null;
+    movedRef.current = false;
   };
 
   return (
     <section
       onPointerMove={handlePointerMoveGlobal}
       onPointerUp={handlePointerUpGlobal}
-      className="h-[278px] shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
+      onPointerCancel={handlePointerUpGlobal}
+      className="h-[195px] sm:h-[225px] lg:h-[278px] mb-14 lg:mb-0 shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
     >
       {/* Timeline Action Toolbar */}
-      <div className="h-10 px-3 border-b border-[#25252D] bg-[#18181D] flex items-center justify-between gap-2 shrink-0">
+      <div className="h-9 sm:h-10 px-2 sm:px-3 border-b border-[#25252D] bg-[#18181D] flex items-center justify-between gap-2 shrink-0 overflow-x-auto touch-scroll-x no-scrollbar">
         <div className="flex items-center gap-1">
           <button
             onClick={onUndo}
@@ -382,9 +413,10 @@ export const Timeline: React.FC<TimelineProps> = ({
             min={15}
             max={140}
             value={pixelsPerSecond}
-            onChange={(e) => onChangeZoom(Number(e.target.value))}
+            onPointerUp={flushZoom}
+            onChange={(e) => throttledZoom(Number(e.target.value))}
             aria-label="Timeline Zoom"
-            className="w-20 sm:w-24 studio-slider"
+            className="w-16 sm:w-24 studio-slider"
           />
 
           <button
@@ -407,36 +439,93 @@ export const Timeline: React.FC<TimelineProps> = ({
 
       {/* Main Timeline Grid: Track Headers (Left) + Scrollable Tracks (Right) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Track Headers */}
-        <div className="w-32 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col">
-          {/* Ruler corner */}
-          <div className="h-7 border-b border-[#25252D] px-2.5 flex items-center text-[10px] font-mono tabular-nums text-[#7E8291]">
-            {formatTimecode(playheadTime)}
+        {/* Left Track Headers (Collapsible & Swipeable on mobile) */}
+        <div
+          onPointerDown={(e) => {
+            headerSwipeStartXRef.current = e.clientX;
+          }}
+          onPointerMove={(e) => {
+            if (headerSwipeStartXRef.current === null) return;
+            const dx = e.clientX - headerSwipeStartXRef.current;
+            if (dx > 24) {
+              setHeadersExpanded(true);
+              headerSwipeStartXRef.current = null;
+            } else if (dx < -24) {
+              setHeadersExpanded(false);
+              headerSwipeStartXRef.current = null;
+            }
+          }}
+          onPointerUp={() => {
+            headerSwipeStartXRef.current = null;
+          }}
+          onPointerCancel={() => {
+            headerSwipeStartXRef.current = null;
+          }}
+          className={`${
+            headersExpanded ? 'w-28' : 'w-9'
+          } lg:w-32 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col transition-[width] duration-150 touch-none lg:touch-auto`}
+        >
+          {/* Ruler corner with Mobile Expand/Collapse button */}
+          <div className="h-7 border-b border-[#25252D] px-1 lg:px-2.5 flex items-center justify-between text-[10px] font-mono tabular-nums text-[#7E8291]">
+            <span className={headersExpanded ? 'truncate' : 'hidden lg:inline truncate'}>
+              {formatTimecode(playheadTime)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHeadersExpanded((e) => !e)}
+              title={headersExpanded ? 'Collapse track labels' : 'Expand track labels'}
+              className="lg:hidden w-full h-5 rounded flex items-center justify-center text-[#9CA1B0] hover:text-white hover:bg-[#24242E] cursor-pointer"
+            >
+              {headersExpanded ? (
+                <ChevronLeft className="w-3.5 h-3.5 ml-auto" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
 
           {/* Track Labels */}
-          <div className="flex-1 overflow-hidden">
+          <div className="flex-1 overflow-y-auto no-scrollbar">
             {TRACK_CONFIG.map(({ type, label, height, Icon }) => {
               const isMuted = !!mutedTracks[type];
               return (
                 <div
                   key={type}
+                  title={label}
+                  onClick={() => {
+                    if (!headersExpanded) setHeadersExpanded(true);
+                  }}
                   style={{ height }}
-                  className="px-2.5 border-b border-[#212128] flex items-center justify-between text-[11px] text-[#9CA1B0]"
+                  className={`${
+                    headersExpanded ? 'px-2 justify-between' : 'px-0 justify-center'
+                  } lg:px-2.5 lg:justify-between border-b border-[#212128] flex items-center text-[11px] text-[#9CA1B0]`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <Icon className="w-3.5 h-3.5 shrink-0 text-[#7E8291]" />
-                    <span className="truncate font-medium">{label}</span>
+                    <span
+                      className={`${
+                        headersExpanded ? 'inline' : 'hidden'
+                      } lg:inline truncate font-medium`}
+                    >
+                      {label}
+                    </span>
                   </div>
                   {type === 'audio' && (
                     <button
-                      onClick={() =>
-                        setMutedTracks((prev) => ({ ...prev, [type]: !prev[type] }))
-                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMutedTracks((prev) => ({ ...prev, [type]: !prev[type] }));
+                      }}
                       title="Mute Audio Track Preview"
-                      className="p-1 rounded hover:bg-[#262630] text-[#858A99] hover:text-white cursor-pointer"
+                      className={`${
+                        headersExpanded ? 'inline-flex' : 'hidden'
+                      } lg:inline-flex p-1 rounded hover:bg-[#262630] text-[#858A99] hover:text-white cursor-pointer`}
                     >
-                      {isMuted ? <VolumeX className="w-3 h-3 text-rose-400" /> : <Volume2 className="w-3 h-3" />}
+                      {isMuted ? (
+                        <VolumeX className="w-3 h-3 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-3 h-3" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -453,9 +542,9 @@ export const Timeline: React.FC<TimelineProps> = ({
               onSelectClip(null);
             }
           }}
-          className="flex-1 overflow-x-auto overflow-y-hidden relative bg-[#121216]"
+          className="flex-1 overflow-x-auto overflow-y-auto touch-scroll-x relative bg-[#121216]"
         >
-          <div style={{ width: timelineWidth }} className="relative h-full flex flex-col">
+          <div style={{ width: timelineWidth }} className="gpu-layer relative min-h-full flex flex-col">
             {/* Time Ruler */}
             <div
               onPointerDown={handleRulerPointerDown}
@@ -655,8 +744,8 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Playhead Needle */}
             <div
-              style={{ left: playheadTime * pixelsPerSecond }}
-              className="absolute top-0 bottom-0 w-px bg-[#00E5D4] z-30 pointer-events-none"
+              style={{ transform: `translateX(${playheadTime * pixelsPerSecond}px)` }}
+              className="gpu-layer absolute left-0 top-0 bottom-0 w-px bg-[#00E5D4] z-30 pointer-events-none"
             >
               <div className="w-3 h-3 -ml-[5.5px] bg-[#00E5D4] rotate-45 rounded-[1px] shadow-md" />
             </div>

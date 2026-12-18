@@ -46,7 +46,7 @@ import {
   VoiceEffectId,
 } from './types/editor';
 import { audioEngine, extractAudioWaveform } from './utils/audioSynth';
-import { MediaCacheEntry } from './utils/canvasRenderer';
+import { MediaCacheEntry, releaseRendererBuffers } from './utils/canvasRenderer';
 import { computeSmartAutoEnhance } from './utils/imageEnhance';
 import {
   evaluateSpeedCurveMediaTime,
@@ -54,6 +54,7 @@ import {
   getLocalTimeForClip,
   toggleKeyframeAtTime,
 } from './utils/keyframes';
+import { detectDefaultFastMode, saveFastModePreference } from './utils/perf';
 import {
   applyThemeToDocument,
   loadSavedTheme,
@@ -108,6 +109,9 @@ export default function App() {
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<InspectorTab | null>(null);
   const [showThemes, setShowThemes] = useState<boolean>(false);
   const [theme, setTheme] = useState<StudioTheme>(() => loadSavedTheme());
+  const [fastMode, setFastMode] = useState<boolean>(() => detectDefaultFastMode());
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
   const [lastSavedText, setLastSavedText] = useState<string>('Saved locally');
   const [mediaVersion, setMediaVersion] = useState<number>(0);
 
@@ -116,10 +120,17 @@ export default function App() {
     saveTheme(theme);
   }, [theme]);
 
+  const fastModeRef = useRef<boolean>(fastMode);
+  useEffect(() => {
+    fastModeRef.current = fastMode;
+  }, [fastMode]);
+
   const mediaCacheRef = useRef<Map<string, MediaCacheEntry>>(new Map());
+  const blobUrlsRef = useRef<Set<string>>(new Set());
   const rafRef = useRef<number | null>(null);
   const playStartPerfRef = useRef<number>(0);
   const playStartTimelineRef = useRef<number>(0);
+  const lastUiFramePerfRef = useRef<number>(0);
 
   const totalDuration = useMemo(() => {
     if (project.clips.length === 0) return 0;
@@ -174,6 +185,68 @@ export default function App() {
     void audioEngine.preloadMediaAudio(project.media);
   }, [project.media]);
 
+  // Memory & Cache Cleanup: release unused blob URLs, offscreen buffers, and decoded audio
+  useEffect(() => {
+    const activeMediaIds = new Set(project.media.map((m) => m.id));
+    const activeUrls = new Set(project.media.map((m) => m.url));
+    const activeClipMediaIds = new Set(
+      project.clips.map((c) => c.mediaId).filter((id): id is string => Boolean(id))
+    );
+
+    for (const url of Array.from(blobUrlsRef.current)) {
+      if (!activeUrls.has(url)) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore invalid blob URLs
+        }
+        blobUrlsRef.current.delete(url);
+      }
+    }
+
+    const cache = mediaCacheRef.current;
+    for (const [id, entry] of Array.from(cache.entries())) {
+      if (!activeMediaIds.has(id)) {
+        if (entry.type === 'video') {
+          const vid = entry.element as HTMLVideoElement;
+          vid.pause();
+          vid.removeAttribute('src');
+          vid.load();
+        }
+        cache.delete(id);
+      }
+    }
+
+    audioEngine.cleanupUnusedBuffers(activeMediaIds, activeClipMediaIds);
+  }, [project.media, project.clips]);
+
+  // Full resource teardown on unmount
+  useEffect(() => {
+    const cache = mediaCacheRef.current;
+    const blobs = blobUrlsRef.current;
+    return () => {
+      for (const url of blobs) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore
+        }
+      }
+      blobs.clear();
+      for (const [, entry] of cache) {
+        if (entry.type === 'video') {
+          const vid = entry.element as HTMLVideoElement;
+          vid.pause();
+          vid.removeAttribute('src');
+          vid.load();
+        }
+      }
+      cache.clear();
+      audioEngine.clearAllBuffers();
+      releaseRendererBuffers();
+    };
+  }, []);
+
   useEffect(() => {
     if (isPlaying) return;
     const cache = mediaCacheRef.current;
@@ -212,12 +285,14 @@ export default function App() {
     const startAt = playheadTime >= totalDuration ? 0 : playheadTime;
     playStartTimelineRef.current = startAt;
     playStartPerfRef.current = performance.now();
+    lastUiFramePerfRef.current = 0;
 
     audioEngine.setMasterMuted(masterMuted);
     audioEngine.startPlayback(project.clips, project.media, startAt, false);
 
     const step = () => {
-      const elapsed = (performance.now() - playStartPerfRef.current) / 1000;
+      const now = performance.now();
+      const elapsed = (now - playStartPerfRef.current) / 1000;
       const nextTime = playStartTimelineRef.current + elapsed;
 
       if (nextTime >= totalDuration && totalDuration > 0) {
@@ -252,7 +327,12 @@ export default function App() {
         }
       }
 
-      setPlayheadTime(nextTime);
+      // Fast Mode caps live UI/canvas playback updates to ~30fps for zero lag on mobile
+      const minFrameMs = fastModeRef.current ? 32 : 0;
+      if (now - lastUiFramePerfRef.current >= minFrameMs) {
+        lastUiFramePerfRef.current = now;
+        setPlayheadTime(nextTime);
+      }
       rafRef.current = requestAnimationFrame(step);
     };
 
@@ -315,6 +395,7 @@ export default function App() {
 
   const importSingleFile = async (file: File): Promise<MediaItem | null> => {
     const url = URL.createObjectURL(file);
+    blobUrlsRef.current.add(url);
     const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     if (file.type.startsWith('image/')) {
@@ -330,6 +411,14 @@ export default function App() {
     } else if (file.type.startsWith('video/')) {
       const meta = await new Promise<{ duration: number; thumb?: string; w: number; h: number }>((resolve) => {
         const v = document.createElement('video');
+        const cleanup = () => {
+          v.onloadeddata = null;
+          v.onseeked = null;
+          v.onerror = null;
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        };
         v.preload = 'metadata';
         v.muted = true;
         v.onloadeddata = () => {
@@ -342,17 +431,27 @@ export default function App() {
             c.height = 180;
             const cx = c.getContext('2d');
             cx?.drawImage(v, 0, 0, 320, 180);
-            resolve({
+            const thumb = c.toDataURL('image/jpeg', 0.7);
+            const res = {
               duration: v.duration || 6,
-              thumb: c.toDataURL('image/jpeg', 0.7),
+              thumb,
               w: v.videoWidth || 1280,
               h: v.videoHeight || 720,
-            });
+            };
+            c.width = 0;
+            c.height = 0;
+            cleanup();
+            resolve(res);
           } catch {
-            resolve({ duration: v.duration || 6, w: 1280, h: 720 });
+            const res = { duration: v.duration || 6, w: 1280, h: 720 };
+            cleanup();
+            resolve(res);
           }
         };
-        v.onerror = () => resolve({ duration: 6, w: 1280, h: 720 });
+        v.onerror = () => {
+          cleanup();
+          resolve({ duration: 6, w: 1280, h: 720 });
+        };
         v.src = url;
       });
 
@@ -380,6 +479,8 @@ export default function App() {
         category: 'Music',
       };
     }
+    blobUrlsRef.current.delete(url);
+    URL.revokeObjectURL(url);
     return null;
   };
 
@@ -440,6 +541,9 @@ export default function App() {
   };
 
   const handleAddOutfitOverlay = (name: string, dataUrl: string) => {
+    if (dataUrl.startsWith('blob:')) {
+      blobUrlsRef.current.add(dataUrl);
+    }
     const mediaId = `outfit-${Date.now()}`;
     const mediaItem: MediaItem = {
       id: mediaId,
@@ -606,9 +710,13 @@ export default function App() {
       project.clips.find((c) => c.trackType === 'video' || c.trackType === 'overlay');
     if (!visual) {
       setActiveTab(target === 'cutout' || target === 'chroma' ? 'cutout' : 'media');
+      setMobileInspectorOpen(false);
+      setMobileDrawerOpen(true);
       return;
     }
     setSelectedClipId(visual.id);
+    setMobileDrawerOpen(false);
+    setMobileInspectorOpen(true);
     if (target === 'chroma') {
       const prev = visual.chromaKey || { enabled: false, color: '#00FF00', similarity: 38, feather: 16 };
       if (!prev.enabled) {
@@ -870,6 +978,7 @@ export default function App() {
     (clipId: string) => {
       commitClipsChange((prev) => prev.filter((c) => c.id !== clipId));
       if (selectedClipId === clipId) setSelectedClipId(null);
+      releaseRendererBuffers();
     },
     [commitClipsChange, selectedClipId]
   );
@@ -974,6 +1083,21 @@ export default function App() {
     totalDuration,
   ]);
 
+  const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleSelectClip = useCallback((clipId: string | null) => {
+    setSelectedClipId(clipId);
+    if (!clipId) {
+      setMobileInspectorOpen(false);
+    }
+  }, []);
+
+  const handleTapClip = useCallback((clipId: string) => {
+    setSelectedClipId(clipId);
+    setMobileDrawerOpen(false);
+    setMobileInspectorOpen(true);
+  }, []);
+
   const selectedClip = project.clips.find((c) => c.id === selectedClipId) || null;
   const activeVisualClip = findTargetVisualClip() || null;
   const activeAudioClip =
@@ -987,7 +1111,35 @@ export default function App() {
   }, [mediaVersion]);
 
   return (
-    <div className="studio-themed h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden">
+    <div
+      onPointerDown={(e) => {
+        if (window.innerWidth < 1024 && e.clientX <= 28) {
+          edgeSwipeRef.current = { x: e.clientX, y: e.clientY };
+        } else {
+          edgeSwipeRef.current = null;
+        }
+      }}
+      onPointerMove={(e) => {
+        const s = edgeSwipeRef.current;
+        if (!s) return;
+        const dx = e.clientX - s.x;
+        const dy = Math.abs(e.clientY - s.y);
+        if (dx > 40 && dy < 45) {
+          edgeSwipeRef.current = null;
+          setMobileInspectorOpen(false);
+          setMobileDrawerOpen(true);
+        }
+      }}
+      onPointerUp={() => {
+        edgeSwipeRef.current = null;
+      }}
+      onPointerCancel={() => {
+        edgeSwipeRef.current = null;
+      }}
+      className={`studio-themed h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden ${
+        fastMode ? 'fast-mode' : ''
+      }`}
+    >
       <TopBar
         projectName={project.name}
         onRenameProject={(name) => setProject((p) => ({ ...p, name }))}
@@ -997,6 +1149,7 @@ export default function App() {
           setHistoryPast([]);
           setHistoryFuture([]);
           setSelectedClipId(null);
+          releaseRendererBuffers();
           setProject((prev) => ({
             ...prev,
             id: `proj-${Date.now()}`,
@@ -1009,6 +1162,7 @@ export default function App() {
           setPlayheadTime(0);
           setHistoryPast([]);
           setHistoryFuture([]);
+          releaseRendererBuffers();
           const starter = createStarterProject();
           setProject(starter);
           setSelectedClipId('clip-1');
@@ -1019,15 +1173,28 @@ export default function App() {
         }}
         onOpenShortcuts={() => setShowShortcuts(true)}
         onOpenThemes={() => setShowThemes(true)}
+        fastMode={fastMode}
+        onToggleFastMode={() => {
+          setFastMode((prev) => {
+            const next = !prev;
+            saveFastModePreference(next);
+            return next;
+          });
+        }}
         aspectRatio={project.aspectRatio}
         fps={project.fps}
         lastSavedText={lastSavedText}
       />
 
-      <main className="flex-1 min-h-0 flex overflow-hidden">
+      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
         <LeftSidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          mobileDrawerOpen={mobileDrawerOpen}
+          onToggleMobileDrawer={(open) => {
+            setMobileDrawerOpen(open);
+            if (open) setMobileInspectorOpen(false);
+          }}
           mediaItems={project.media}
           activeVisualClip={activeVisualClip}
           activeAudioClip={activeAudioClip}
@@ -1077,12 +1244,14 @@ export default function App() {
           bgColor={project.bgColor}
           selectedClipId={selectedClipId}
           masterMuted={masterMuted}
+          fastMode={fastMode}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
             setPlayheadTime(Math.max(0, t));
           }}
-          onSelectClip={setSelectedClipId}
+          onSelectClip={handleSelectClip}
+          onTapClip={handleTapClip}
           onUpdateClip={handleUpdateClip}
           onChangeAspectRatio={(ar: AspectRatio) =>
             setProject((p) => ({ ...p, aspectRatio: ar }))
@@ -1102,6 +1271,8 @@ export default function App() {
           fps={project.fps}
           bgColor={project.bgColor}
           requestedTab={requestedInspectorTab}
+          mobileOpen={mobileInspectorOpen}
+          onCloseMobile={() => setMobileInspectorOpen(false)}
           onClearRequestedTab={() => setRequestedInspectorTab(null)}
           onQuickJump={handleQuickJump}
           onUpdateClip={handleUpdateClip}
@@ -1144,7 +1315,8 @@ export default function App() {
           setIsPlaying(false);
           setPlayheadTime(Math.max(0, t));
         }}
-        onSelectClip={setSelectedClipId}
+        onSelectClip={handleSelectClip}
+        onTapClip={handleTapClip}
         onUpdateClip={handleUpdateClip}
         onSplitAtPlayhead={handleSplitAtPlayhead}
         onDeleteSelected={() => selectedClipId && handleDeleteClip(selectedClipId)}
@@ -1162,6 +1334,8 @@ export default function App() {
         onOpenTransitionForClip={(clipId) => {
           setSelectedClipId(clipId);
           setActiveTab('transitions');
+          setMobileInspectorOpen(false);
+          setMobileDrawerOpen(true);
         }}
         onToggleKeyframe={handleToggleKeyframeAtPlayhead}
       />

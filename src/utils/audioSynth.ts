@@ -595,6 +595,24 @@ export class TimelineAudioEngine {
     }
   }
 
+  public cleanupUnusedBuffers(activeMediaIds: Set<string>, activeTimelineAudioMediaIds?: Set<string>) {
+    for (const [id] of this.bufferCache) {
+      const stillInLibrary = activeMediaIds.has(id);
+      const stillUsedOnTimeline = activeTimelineAudioMediaIds
+        ? activeTimelineAudioMediaIds.has(id)
+        : true;
+      // Keep lightweight synth buffers unless removed from library; drop decoded heavy user audio if unused
+      if (!stillInLibrary || (!stillUsedOnTimeline && id.startsWith('local-'))) {
+        this.bufferCache.delete(id);
+      }
+    }
+  }
+
+  public clearAllBuffers() {
+    this.stopAll();
+    this.bufferCache.clear();
+  }
+
   public stopAll() {
     for (const [, active] of this.activeSources) {
       try {
