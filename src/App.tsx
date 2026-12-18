@@ -4,7 +4,9 @@ import { EnhanceStudioModal } from './components/EnhanceStudioModal';
 import { ExportModal } from './components/ExportModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LeftSidebar } from './components/LeftSidebar';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { ThemeModal } from './components/ThemeModal';
 import { Timeline } from './components/Timeline';
 import { TopBar } from './components/TopBar';
 import { VideoPreview } from './components/VideoPreview';
@@ -39,6 +41,12 @@ import {
   getLocalTimeForClip,
   toggleKeyframeAtTime,
 } from './utils/keyframes';
+import {
+  applyThemeToDocument,
+  loadSavedTheme,
+  saveTheme,
+  StudioTheme,
+} from './utils/themeEngine';
 
 const STORAGE_KEY = 'clipcut_project_v1';
 
@@ -83,8 +91,15 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [showEnhanceStudio, setShowEnhanceStudio] = useState<boolean>(false);
   const [showDressStudio, setShowDressStudio] = useState<boolean>(false);
+  const [showThemes, setShowThemes] = useState<boolean>(false);
+  const [theme, setTheme] = useState<StudioTheme>(() => loadSavedTheme());
   const [lastSavedText, setLastSavedText] = useState<string>('Saved locally');
   const [mediaVersion, setMediaVersion] = useState<number>(0);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    saveTheme(theme);
+  }, [theme]);
 
   const mediaCacheRef = useRef<Map<string, MediaCacheEntry>>(new Map());
   const rafRef = useRef<number | null>(null);
@@ -735,7 +750,7 @@ export default function App() {
   }, [mediaVersion]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden">
+    <div className="studio-themed h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden">
       <TopBar
         projectName={project.name}
         onRenameProject={(name) => setProject((p) => ({ ...p, name }))}
@@ -766,6 +781,7 @@ export default function App() {
           setShowExport(true);
         }}
         onOpenShortcuts={() => setShowShortcuts(true)}
+        onOpenThemes={() => setShowThemes(true)}
         aspectRatio={project.aspectRatio}
         fps={project.fps}
         lastSavedText={lastSavedText}
@@ -932,6 +948,15 @@ export default function App() {
       />
 
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
+
+      <ThemeModal
+        isOpen={showThemes}
+        onClose={() => setShowThemes(false)}
+        theme={theme}
+        onChangeTheme={setTheme}
+      />
+
+      <OfflineIndicator />
     </div>
   );
 }

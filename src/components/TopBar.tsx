@@ -4,9 +4,11 @@ import {
   Film,
   FilePlus2,
   Keyboard,
+  Palette,
   Sparkles,
   Check,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   projectName: string;
@@ -15,6 +17,7 @@ interface TopBarProps {
   onLoadDemo: () => void;
   onOpenExport: () => void;
   onOpenShortcuts: () => void;
+  onOpenThemes: () => void;
   aspectRatio: string;
   fps: number;
   lastSavedText: string;
@@ -27,6 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onLoadDemo,
   onOpenExport,
   onOpenShortcuts,
+  onOpenThemes,
   aspectRatio,
   fps,
   lastSavedText,
@@ -112,6 +116,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Sparkles className="w-3.5 h-3.5 text-[#00E5D4]" />
           <span className="hidden sm:inline">Demo Project</span>
         </button>
+
+        <button
+          onClick={onOpenThemes}
+          title="Customize studio color theme"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Palette className="w-3.5 h-3.5 text-[#00E5D4]" />
+          <span className="hidden sm:inline">Theme</span>
+        </button>
+
+        <PWAInstallButton />
 
         <button
           onClick={onOpenShortcuts}

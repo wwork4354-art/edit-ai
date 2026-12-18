@@ -6,14 +6,171 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --theme-bg: #121215;
+    --theme-bg-deep: #0D0D10;
+    --theme-panel: #18181C;
+    --theme-panel-alt: #141418;
+    --theme-surface: #22222A;
+    --theme-surface-hover: #2C2C36;
+    --theme-border: #2A2A32;
+    --theme-border-strong: #363644;
+    --theme-text: #F1F3F5;
+    --theme-text-sub: #C8CCD6;
+    --theme-text-muted: #8F94A3;
+    --theme-accent: #00E5D4;
+    --theme-accent-hover: #19F2E2;
+    --theme-accent-fg: #0A1114;
+    --theme-accent-soft: rgba(0, 229, 212, 0.16);
+    --theme-accent-ring: rgba(0, 229, 212, 0.42);
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #121215;
-    color: #F1F3F5;
+    background-color: var(--theme-bg);
+    color: var(--theme-text);
     user-select: none;
   }
+}
+
+/* Studio CSS-variable theme bridge across all panels, modals, and controls */
+.studio-themed .bg-\[\#121215\],
+.studio-themed .bg-\[\#121216\],
+.studio-themed .bg-\[\#151519\] {
+  background-color: var(--theme-bg) !important;
+}
+
+.studio-themed .bg-\[\#0D0D10\] {
+  background-color: var(--theme-bg-deep) !important;
+}
+
+.studio-themed .bg-\[\#18181C\],
+.studio-themed .bg-\[\#18181D\],
+.studio-themed .bg-\[\#1A1A20\],
+.studio-themed .bg-\[\#16161B\],
+.studio-themed .bg-\[\#16161C\] {
+  background-color: var(--theme-panel) !important;
+}
+
+.studio-themed .bg-\[\#141418\] {
+  background-color: var(--theme-panel-alt) !important;
+}
+
+.studio-themed .bg-\[\#22222A\],
+.studio-themed .bg-\[\#22222B\],
+.studio-themed .bg-\[\#24242B\],
+.studio-themed .bg-\[\#24242C\],
+.studio-themed .bg-\[\#24242D\],
+.studio-themed .bg-\[\#24242E\],
+.studio-themed .bg-\[\#1F1F27\],
+.studio-themed .bg-\[\#202028\],
+.studio-themed .bg-\[\#262630\],
+.studio-themed .bg-\[\#282832\],
+.studio-themed .bg-\[\#2A2A35\] {
+  background-color: var(--theme-surface) !important;
+}
+
+.studio-themed .hover\:bg-\[\#26262E\]:hover,
+.studio-themed .hover\:bg-\[\#26262F\]:hover,
+.studio-themed .hover\:bg-\[\#262630\]:hover,
+.studio-themed .hover\:bg-\[\#282832\]:hover,
+.studio-themed .hover\:bg-\[\#24242C\]:hover,
+.studio-themed .hover\:bg-\[\#343442\]:hover {
+  background-color: var(--theme-surface-hover) !important;
+}
+
+.studio-themed .border-\[\#2A2A32\],
+.studio-themed .border-\[\#272730\],
+.studio-themed .border-\[\#272732\],
+.studio-themed .border-\[\#26262E\],
+.studio-themed .border-\[\#262630\],
+.studio-themed .border-\[\#25252D\],
+.studio-themed .border-\[\#22222A\],
+.studio-themed .border-\[\#212128\],
+.studio-themed .border-\[\#202027\],
+.studio-themed .border-\[\#2E2E38\],
+.studio-themed .border-\[\#2F2F39\],
+.studio-themed .border-\[\#2F2F3A\],
+.studio-themed .border-\[\#2F2F3B\],
+.studio-themed .border-\[\#2D2D38\],
+.studio-themed .border-\[\#32323E\],
+.studio-themed .border-\[\#343442\],
+.studio-themed .border-\[\#363644\] {
+  border-color: var(--theme-border) !important;
+}
+
+.studio-themed .text-\[\#F1F3F5\],
+.studio-themed .text-\[\#E2E4E9\] {
+  color: var(--theme-text) !important;
+}
+
+.studio-themed .text-\[\#C8CCD6\],
+.studio-themed .text-\[\#B8BCC8\] {
+  color: var(--theme-text-sub) !important;
+}
+
+.studio-themed .text-\[\#9CA1B0\],
+.studio-themed .text-\[\#8F94A3\],
+.studio-themed .text-\[\#858A99\],
+.studio-themed .text-\[\#7E8291\] {
+  color: var(--theme-text-muted) !important;
+}
+
+/* Primary Accent Color Overrides */
+.studio-themed .text-\[\#00E5D4\] {
+  color: var(--theme-accent) !important;
+}
+
+.studio-themed .fill-\[\#00E5D4\] {
+  fill: var(--theme-accent) !important;
+}
+
+.studio-themed .bg-\[\#00E5D4\] {
+  background-color: var(--theme-accent) !important;
+  color: var(--theme-accent-fg) !important;
+}
+
+.studio-themed .hover\:bg-\[\#19F2E2\]:hover {
+  background-color: var(--theme-accent-hover) !important;
+}
+
+.studio-themed .bg-\[\#00E5D4\]\/15,
+.studio-themed .bg-\[\#00E5D4\]\/20 {
+  background-color: var(--theme-accent-soft) !important;
+}
+
+.studio-themed .border-\[\#00E5D4\],
+.studio-themed .hover\:border-\[\#00E5D4\]:hover,
+.studio-themed .focus\:border-\[\#00E5D4\]:focus {
+  border-color: var(--theme-accent) !important;
+}
+
+.studio-themed .ring-\[\#00E5D4\] {
+  --tw-ring-color: var(--theme-accent) !important;
+}
+
+.studio-themed .text-\[\#0A1114\] {
+  color: var(--theme-accent-fg) !important;
+}
+
+/* Light-mode readable headings/icons without touching timeline video tracks or badges */
+html[data-theme-mode="light"] .studio-themed .text-white {
+  color: var(--theme-text) !important;
+}
+
+html[data-theme-mode="light"] .studio-themed .hover\:text-white:hover {
+  color: var(--theme-text) !important;
+}
+
+html[data-theme-mode="light"] .studio-themed .bg-\[\#00E5D4\].text-white,
+html[data-theme-mode="light"] .studio-themed .bg-\[\#00E5D4\] .text-white {
+  color: var(--theme-accent-fg) !important;
+}
+
+html[data-theme-mode="light"] .studio-themed .bg-black\/45,
+html[data-theme-mode="light"] .studio-themed .bg-black\/60,
+html[data-theme-mode="light"] .studio-themed .bg-rose-500,
+html[data-theme-mode="light"] .studio-themed .bg-emerald-500 {
+  color: #FFFFFF !important;
 }
 
 /* Custom sleek studio scrollbars */
@@ -23,16 +180,16 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #141418;
+  background: var(--theme-panel-alt);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2E2E36;
+  background: var(--theme-border-strong);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3F3F4A;
+  background: var(--theme-text-muted);
 }
 
 /* Range slider styling for CapCut-like precision controls */
@@ -41,7 +198,7 @@ input[type="range"].studio-slider {
   appearance: none;
   height: 4px;
   border-radius: 2px;
-  background: #2E2E36;
+  background: var(--theme-border-strong);
   outline: none;
   cursor: pointer;
 }
@@ -52,8 +209,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #00E5D4;
-  border: 2px solid #121215;
+  background: var(--theme-accent);
+  border: 2px solid var(--theme-bg);
   cursor: pointer;
   transition: transform 0.12s ease;
 }
@@ -66,8 +223,8 @@ input[type="range"].studio-slider::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #00E5D4;
-  border: 2px solid #121215;
+  background: var(--theme-accent);
+  border: 2px solid var(--theme-bg);
   cursor: pointer;
 }
 
