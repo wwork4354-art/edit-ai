@@ -1,0 +1,1601 @@
+import React, { useState } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ChevronLeft,
+  ChevronRight,
+  Diamond,
+  FlipHorizontal,
+  FlipVertical,
+  RotateCcw,
+  Shirt,
+  Sliders,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wand2,
+  X,
+} from 'lucide-react';
+import {
+  ASPECT_RATIOS,
+  DEFAULT_ADJUSTMENTS,
+  FILTER_PRESETS,
+  TRANSITION_PRESETS,
+} from '../data/presets';
+import {
+  AnimationType,
+  AspectRatio,
+  InspectorTab,
+  KeyframeEasing,
+  MaskShape,
+  SpeedCurvePreset,
+  TextAnimationType,
+  TimelineClip,
+  TransitionType,
+  VoiceEffectId,
+} from '../types/editor';
+import {
+  applyTransformPatch,
+  evaluateClipKeyframes,
+  findKeyframeNearTime,
+  getLocalTimeForClip,
+  getSpeedCurvePoints,
+  sortKeyframes,
+  toggleKeyframeAtTime,
+} from '../utils/keyframes';
+
+interface InspectorPanelProps {
+  selectedClip: TimelineClip | null;
+  playheadTime: number;
+  aspectRatio: AspectRatio;
+  fps: 24 | 30 | 60;
+  bgColor: string;
+  onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
+  onDeleteClip: (clipId: string) => void;
+  onSeek: (time: number) => void;
+  onChangeAspectRatio: (ar: AspectRatio) => void;
+  onChangeFps: (fps: 24 | 30 | 60) => void;
+  onChangeBgColor: (color: string) => void;
+  onOpenEnhanceStudio: () => void;
+  onOpenDressStudio: () => void;
+}
+
+interface SliderRowProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  keyframeActive?: boolean;
+  hasKeyframes?: boolean;
+  onToggleKeyframe?: () => void;
+  onChange: (val: number) => void;
+}
+
+const SliderRow: React.FC<SliderRowProps> = ({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = '',
+  keyframeActive = false,
+  hasKeyframes = false,
+  onToggleKeyframe,
+  onChange,
+}) => (
+  <div className="space-y-1.5">
+    <div className="flex items-center justify-between text-[11px]">
+      <span className="text-[#9CA1B0] font-medium">{label}</span>
+      <div className="flex items-center gap-1.5">
+        <span className="font-mono tabular-nums text-[#E2E4E9]">
+          {Number.isInteger(step) ? Math.round(value) : value.toFixed(2)}
+          {unit}
+        </span>
+        {onToggleKeyframe && (
+          <button
+            type="button"
+            onClick={onToggleKeyframe}
+            title={keyframeActive ? 'Remove keyframe at playhead' : 'Add keyframe at playhead'}
+            className={`p-0.5 rounded transition-colors cursor-pointer ${
+              keyframeActive
+                ? 'text-[#00E5D4] bg-[#00E5D4]/15'
+                : hasKeyframes
+                  ? 'text-amber-400 hover:bg-[#262630]'
+                  : 'text-[#6E7382] hover:text-[#00E5D4] hover:bg-[#262630]'
+            }`}
+          >
+            <Diamond className={`w-3 h-3 ${keyframeActive ? 'fill-[#00E5D4]' : ''}`} />
+          </button>
+        )}
+      </div>
+    </div>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="w-full studio-slider"
+    />
+  </div>
+);
+
+interface KeyframeControlsProps {
+  clip: TimelineClip;
+  playheadTime: number;
+  onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
+  onSeek: (time: number) => void;
+}
+
+const KeyframeControls: React.FC<KeyframeControlsProps> = ({
+  clip,
+  playheadTime,
+  onUpdateClip,
+  onSeek,
+}) => {
+  const localTime = getLocalTimeForClip(clip, playheadTime);
+  const kfs = sortKeyframes(clip.keyframes || []);
+  const activeKf = findKeyframeNearTime(clip, localTime);
+
+  const prevKf = [...kfs].reverse().find((kf) => kf.time < localTime - 0.08);
+  const nextKf = kfs.find((kf) => kf.time > localTime + 0.08);
+
+  const handleToggle = () => {
+    const res = toggleKeyframeAtTime(clip, localTime);
+    onUpdateClip(clip.id, { keyframes: res.keyframes });
+  };
+
+  return (
+    <div className="p-2.5 rounded-lg bg-[#1F1F27] border border-[#2D2D38] space-y-2">
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Diamond className={`w-3.5 h-3.5 shrink-0 ${activeKf ? 'fill-[#00E5D4] text-[#00E5D4]' : 'text-amber-400'}`} />
+          <span className="text-[11px] font-semibold text-white truncate">
+            Keyframes ({kfs.length})
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={!prevKf}
+            onClick={() => prevKf && onSeek(Number((clip.startTime + prevKf.time).toFixed(3)))}
+            title="Previous Keyframe"
+            className="p-1 rounded bg-[#282832] text-[#C8CCD6] hover:text-white disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronLeft className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggle}
+            title={activeKf ? 'Remove keyframe at playhead' : 'Add keyframe at playhead'}
+            className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+              activeKf
+                ? 'bg-[#00E5D4] text-[#0A1114]'
+                : 'bg-[#2A2A35] hover:bg-[#343442] text-[#00E5D4]'
+            }`}
+          >
+            {activeKf ? 'Remove' : '+ Keyframe'}
+          </button>
+          <button
+            type="button"
+            disabled={!nextKf}
+            onClick={() => nextKf && onSeek(Number((clip.startTime + nextKf.time).toFixed(3)))}
+            title="Next Keyframe"
+            className="p-1 rounded bg-[#282832] text-[#C8CCD6] hover:text-white disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {activeKf && (
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2A2A35]">
+          <span className="text-[10px] text-[#9CA1B0]">Curve Easing</span>
+          <select
+            value={activeKf.easing || 'easeInOut'}
+            onChange={(e) => {
+              const easing = e.target.value as KeyframeEasing;
+              onUpdateClip(clip.id, {
+                keyframes: kfs.map((kf) => (kf.id === activeKf.id ? { ...kf, easing } : kf)),
+              });
+            }}
+            className="bg-[#16161C] border border-[#343442] rounded px-2 py-0.5 text-[10px] text-white outline-none"
+          >
+            <option value="linear">Linear</option>
+            <option value="easeIn">Ease In</option>
+            <option value="easeOut">Ease Out</option>
+            <option value="easeInOut">Ease In-Out</option>
+          </select>
+        </div>
+      )}
+
+      {kfs.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          {kfs.map((kf) => {
+            const isHere = activeKf?.id === kf.id;
+            return (
+              <div
+                key={kf.id}
+                className={`inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded text-[10px] font-mono tabular-nums border ${
+                  isHere
+                    ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                    : 'bg-[#16161C] border-[#2E2E3A] text-[#C8CCD6]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSeek(Number((clip.startTime + kf.time).toFixed(3)))}
+                  className="hover:underline cursor-pointer"
+                >
+                  {kf.time.toFixed(2)}s
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateClip(clip.id, {
+                      keyframes: kfs.filter((item) => item.id !== kf.id),
+                    })
+                  }
+                  title="Delete keyframe"
+                  className="text-[#7E8291] hover:text-rose-400 cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => onUpdateClip(clip.id, { keyframes: [] })}
+            className="ml-auto text-[10px] text-rose-400 hover:underline cursor-pointer"
+          >
+            Clear All
+          </button>
+        </div>
+      ) : (
+        <p className="text-[10px] text-[#7E8291]">
+          Add 2+ keyframes at different times to animate zoom, motion, rotation, or fade.
+        </p>
+      )}
+    </div>
+  );
+};
+
+export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+  selectedClip,
+  playheadTime,
+  aspectRatio,
+  fps,
+  bgColor,
+  onUpdateClip,
+  onDeleteClip,
+  onSeek,
+  onChangeAspectRatio,
+  onChangeFps,
+  onChangeBgColor,
+  onOpenEnhanceStudio,
+  onOpenDressStudio,
+}) => {
+  const [videoTab, setVideoTab] = useState<InspectorTab>('basic');
+
+  if (!selectedClip) {
+    return (
+      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
+        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center gap-2 shrink-0">
+          <Sliders className="w-3.5 h-3.5 text-[#00E5D4]" />
+          <h2 className="text-xs font-semibold text-white">Canvas & Project</h2>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-5">
+          <div className="space-y-2">
+            <label className="text-[11px] font-medium text-[#9CA1B0] block">Aspect Ratio (All Sizes)</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((ar) => (
+                <button
+                  key={ar}
+                  onClick={() => onChangeAspectRatio(ar)}
+                  className={`py-1.5 px-2 rounded border text-left transition-colors cursor-pointer ${
+                    aspectRatio === ar
+                      ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                      : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6] hover:border-[#424250]'
+                  }`}
+                >
+                  <div className="text-xs font-semibold leading-tight">{ar}</div>
+                  <div className="text-[10px] text-[#858A99] truncate">{ASPECT_RATIOS[ar].tag}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-medium text-[#9CA1B0] block">Frame Rate</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([24, 30, 60] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => onChangeFps(f)}
+                  className={`py-1.5 rounded border text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                    fps === f
+                      ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                      : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6] hover:border-[#424250]'
+                  }`}
+                >
+                  {f} fps
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-medium text-[#9CA1B0] block">Canvas Fill Color</label>
+            <div className="flex items-center gap-2">
+              {['#09090B', '#18181B', '#FFFFFF', '#0F172A', '#1E1B4B'].map((col) => (
+                <button
+                  key={col}
+                  onClick={() => onChangeBgColor(col)}
+                  style={{ backgroundColor: col }}
+                  className={`w-7 h-7 rounded border cursor-pointer ${
+                    bgColor.toLowerCase() === col.toLowerCase()
+                      ? 'border-[#00E5D4] ring-2 ring-[#00E5D4]/40'
+                      : 'border-[#3B3B48]'
+                  }`}
+                />
+              ))}
+              <input
+                type="color"
+                value={bgColor}
+                onChange={(e) => onChangeBgColor(e.target.value)}
+                className="w-7 h-7 rounded bg-transparent border border-[#3B3B48] cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#26262E] space-y-2">
+            <button
+              onClick={onOpenEnhanceStudio}
+              className="w-full py-2 rounded-md bg-[#24242E] hover:border-[#00E5D4] border border-[#343442] text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-[#00E5D4]" />
+              Open Image/Video Enhancer
+            </button>
+            <button
+              onClick={onOpenDressStudio}
+              className="w-full py-2 rounded-md bg-[#24242E] hover:border-[#00E5D4] border border-[#343442] text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Shirt className="w-3.5 h-3.5 text-[#00E5D4]" />
+              Open Dress Changer Studio
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // Shared keyframe helpers for selected clip
+  const localTime = selectedClip ? getLocalTimeForClip(selectedClip, playheadTime) : 0;
+  const evalTf = selectedClip ? evaluateClipKeyframes(selectedClip, localTime) : null;
+  const hasKfs = Boolean(selectedClip?.keyframes && selectedClip.keyframes.length > 0);
+  const isAtKf = selectedClip ? Boolean(findKeyframeNearTime(selectedClip, localTime)) : false;
+  const handleToggleKf = () => {
+    if (!selectedClip) return;
+    const res = toggleKeyframeAtTime(selectedClip, localTime);
+    onUpdateClip(selectedClip.id, { keyframes: res.keyframes });
+  };
+
+  // TEXT CLIP INSPECTOR
+  if (selectedClip.trackType === 'text' && selectedClip.textData && evalTf) {
+    const td = selectedClip.textData;
+    const updateText = (patch: Partial<typeof td>) => {
+      onUpdateClip(selectedClip.id, {
+        name: patch.content ? patch.content.slice(0, 26) : selectedClip.name,
+        textData: { ...td, ...patch },
+      });
+    };
+
+    return (
+      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
+        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+          <h2 className="text-xs font-semibold text-amber-400">Text Inspector</h2>
+          <button
+            onClick={() => onDeleteClip(selectedClip.id)}
+            title="Delete Text Clip"
+            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-medium text-[#9CA1B0]">Text Content</label>
+            <textarea
+              rows={3}
+              value={td.content}
+              onChange={(e) => updateText({ content: e.target.value })}
+              className="w-full bg-[#22222A] border border-[#32323E] focus:border-[#00E5D4] rounded-md p-2 text-xs text-white outline-none resize-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <label className="text-[11px] text-[#9CA1B0]">Font</label>
+              <select
+                value={td.fontFamily}
+                onChange={(e) => updateText({ fontFamily: e.target.value })}
+                className="w-full bg-[#22222A] border border-[#32323E] rounded px-2 py-1.5 text-xs text-white outline-none"
+              >
+                <option value="Plus Jakarta Sans">Jakarta Sans</option>
+                <option value="Bebas Neue">Bebas Neue</option>
+                <option value="Oswald">Oswald</option>
+                <option value="Playfair Display">Playfair Serif</option>
+                <option value="Pacifico">Pacifico Script</option>
+                <option value="JetBrains Mono">JetBrains Mono</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] text-[#9CA1B0]">Animation</label>
+              <select
+                value={td.animation}
+                onChange={(e) => updateText({ animation: e.target.value as TextAnimationType })}
+                className="w-full bg-[#22222A] border border-[#32323E] rounded px-2 py-1.5 text-xs text-white outline-none"
+              >
+                <option value="none">None</option>
+                <option value="fade">Fade In</option>
+                <option value="pop">Pop Bounce</option>
+                <option value="slideUp">Slide Up</option>
+                <option value="typewriter">Typewriter</option>
+                <option value="karaoke">Karaoke Caption</option>
+              </select>
+            </div>
+          </div>
+
+          <SliderRow
+            label="Font Size"
+            value={td.fontSize}
+            min={16}
+            max={140}
+            unit="px"
+            onChange={(val) => updateText({ fontSize: val })}
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 bg-[#22222A] p-0.5 rounded border border-[#32323E]">
+              {(['left', 'center', 'right'] as const).map((al) => (
+                <button
+                  key={al}
+                  onClick={() => updateText({ align: al })}
+                  className={`p-1.5 rounded cursor-pointer ${
+                    td.align === al ? 'bg-[#00E5D4] text-[#0A1114]' : 'text-[#9CA1B0] hover:text-white'
+                  }`}
+                >
+                  {al === 'left' ? (
+                    <AlignLeft className="w-3.5 h-3.5" />
+                  ) : al === 'center' ? (
+                    <AlignCenter className="w-3.5 h-3.5" />
+                  ) : (
+                    <AlignRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-[#9CA1B0]">Color</label>
+              <input
+                type="color"
+                value={td.color}
+                onChange={(e) => updateText({ color: e.target.value })}
+                className="w-7 h-7 rounded bg-transparent border border-[#32323E] cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[#26262E] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-[#9CA1B0]">Background Box</span>
+              <input
+                type="color"
+                value={td.bgColor}
+                onChange={(e) => updateText({ bgColor: e.target.value })}
+                className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+              />
+            </div>
+            <SliderRow
+              label="Box Opacity"
+              value={Math.round(td.bgOpacity * 100)}
+              min={0}
+              max={100}
+              unit="%"
+              onChange={(val) => updateText({ bgOpacity: val / 100 })}
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-[#9CA1B0]">Outline Stroke</span>
+              <input
+                type="color"
+                value={td.strokeColor}
+                onChange={(e) => updateText({ strokeColor: e.target.value })}
+                className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+              />
+            </div>
+            <SliderRow
+              label="Stroke Width"
+              value={td.strokeWidth}
+              min={0}
+              max={10}
+              unit="px"
+              onChange={(val) => updateText({ strokeWidth: val })}
+            />
+            <label className="flex items-center justify-between text-[11px] text-[#9CA1B0] cursor-pointer">
+              <span>Drop Shadow</span>
+              <input
+                type="checkbox"
+                checked={td.shadow}
+                onChange={(e) => updateText({ shadow: e.target.checked })}
+                className="accent-[#00E5D4]"
+              />
+            </label>
+          </div>
+
+          <div className="pt-2 border-t border-[#26262E] space-y-3">
+            <KeyframeControls
+              clip={selectedClip}
+              playheadTime={playheadTime}
+              onUpdateClip={onUpdateClip}
+              onSeek={onSeek}
+            />
+            <SliderRow
+              label="Scale"
+              value={Math.round(evalTf.scale * 100)}
+              min={25}
+              max={250}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { scale: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Position X"
+              value={Math.round(evalTf.x * 100)}
+              min={-80}
+              max={80}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { x: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Position Y"
+              value={Math.round(evalTf.y * 100)}
+              min={-80}
+              max={80}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { y: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Rotation"
+              value={Math.round(evalTf.rotation)}
+              min={-180}
+              max={180}
+              unit="°"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { rotation: val }))
+              }
+            />
+            <SliderRow
+              label="Opacity"
+              value={Math.round(evalTf.opacity * 100)}
+              min={0}
+              max={100}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { opacity: val / 100 }))
+              }
+            />
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // STICKER INSPECTOR
+  if (selectedClip.trackType === 'sticker' && selectedClip.stickerData && evalTf) {
+    const sd = selectedClip.stickerData;
+    return (
+      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
+        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+          <h2 className="text-xs font-semibold text-pink-400">Sticker Inspector</h2>
+          <button
+            onClick={() => onDeleteClip(selectedClip.id)}
+            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <KeyframeControls
+            clip={selectedClip}
+            playheadTime={playheadTime}
+            onUpdateClip={onUpdateClip}
+            onSeek={onSeek}
+          />
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-[#9CA1B0]">Primary Color</span>
+            <input
+              type="color"
+              value={sd.color}
+              onChange={(e) =>
+                onUpdateClip(selectedClip.id, {
+                  stickerData: { ...sd, color: e.target.value },
+                })
+              }
+              className="w-7 h-7 rounded bg-transparent border border-[#32323E] cursor-pointer"
+            />
+          </div>
+
+          <SliderRow
+            label="Scale"
+            value={Math.round(evalTf.scale * 100)}
+            min={20}
+            max={300}
+            unit="%"
+            hasKeyframes={hasKfs}
+            keyframeActive={isAtKf}
+            onToggleKeyframe={handleToggleKf}
+            onChange={(val) =>
+              onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { scale: val / 100 }))
+            }
+          />
+          <SliderRow
+            label="Position X"
+            value={Math.round(evalTf.x * 100)}
+            min={-50}
+            max={50}
+            unit="%"
+            hasKeyframes={hasKfs}
+            keyframeActive={isAtKf}
+            onToggleKeyframe={handleToggleKf}
+            onChange={(val) =>
+              onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { x: val / 100 }))
+            }
+          />
+          <SliderRow
+            label="Position Y"
+            value={Math.round(evalTf.y * 100)}
+            min={-50}
+            max={50}
+            unit="%"
+            hasKeyframes={hasKfs}
+            keyframeActive={isAtKf}
+            onToggleKeyframe={handleToggleKf}
+            onChange={(val) =>
+              onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { y: val / 100 }))
+            }
+          />
+          <SliderRow
+            label="Rotation"
+            value={Math.round(evalTf.rotation)}
+            min={-180}
+            max={180}
+            unit="°"
+            hasKeyframes={hasKfs}
+            keyframeActive={isAtKf}
+            onToggleKeyframe={handleToggleKf}
+            onChange={(val) =>
+              onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { rotation: val }))
+            }
+          />
+          <SliderRow
+            label="Opacity"
+            value={Math.round(evalTf.opacity * 100)}
+            min={0}
+            max={100}
+            unit="%"
+            hasKeyframes={hasKfs}
+            keyframeActive={isAtKf}
+            onToggleKeyframe={handleToggleKf}
+            onChange={(val) =>
+              onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { opacity: val / 100 }))
+            }
+          />
+        </div>
+      </aside>
+    );
+  }
+
+  // AUDIO INSPECTOR
+  if (selectedClip.trackType === 'audio') {
+    return (
+      <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
+        <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+          <h2 className="text-xs font-semibold text-emerald-400 truncate pr-2">
+            Audio · {selectedClip.name}
+          </h2>
+          <button
+            onClick={() => onDeleteClip(selectedClip.id)}
+            className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <div className="flex items-center justify-between p-2.5 rounded-md bg-[#22222A] border border-[#2F2F39]">
+            <span className="text-xs text-[#E2E4E9]">Track Output</span>
+            <button
+              onClick={() => onUpdateClip(selectedClip.id, { muted: !selectedClip.muted })}
+              className={`px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                selectedClip.muted
+                  ? 'bg-rose-500/20 text-rose-400'
+                  : 'bg-emerald-500/20 text-emerald-400'
+              }`}
+            >
+              {selectedClip.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {selectedClip.muted ? 'Muted' : 'Active'}
+            </button>
+          </div>
+
+          <SliderRow
+            label="Volume"
+            value={Math.round(selectedClip.volume * 100)}
+            min={0}
+            max={200}
+            unit="%"
+            onChange={(val) => onUpdateClip(selectedClip.id, { volume: val / 100 })}
+          />
+          <SliderRow
+            label="Fade In"
+            value={selectedClip.fadeIn}
+            min={0}
+            max={3}
+            step={0.1}
+            unit="s"
+            onChange={(val) => onUpdateClip(selectedClip.id, { fadeIn: val })}
+          />
+          <SliderRow
+            label="Fade Out"
+            value={selectedClip.fadeOut}
+            min={0}
+            max={3}
+            step={0.1}
+            unit="s"
+            onChange={(val) => onUpdateClip(selectedClip.id, { fadeOut: val })}
+          />
+          <SliderRow
+            label="Speed"
+            value={selectedClip.speed}
+            min={0.5}
+            max={2.0}
+            step={0.1}
+            unit="x"
+            onChange={(val) => onUpdateClip(selectedClip.id, { speed: val })}
+          />
+
+          {/* Voice Effects */}
+          <div className="pt-2 border-t border-[#26262E] space-y-2">
+            <label className="text-[11px] font-medium text-[#9CA1B0] block">Voice Effects</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'none', label: 'Original' },
+                  { id: 'deep', label: 'Deep Bass' },
+                  { id: 'chipmunk', label: 'Chipmunk' },
+                  { id: 'echo', label: 'Echo Hall' },
+                  { id: 'radio', label: 'Vintage Radio' },
+                ] as { id: VoiceEffectId; label: string }[]
+              ).map((vf) => (
+                <button
+                  key={vf.id}
+                  onClick={() => onUpdateClip(selectedClip.id, { voiceEffect: vf.id })}
+                  className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
+                    (selectedClip.voiceEffect || 'none') === vf.id
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                      : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                  }`}
+                >
+                  {vf.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // VIDEO / OVERLAY INSPECTOR
+  const adj = selectedClip.adjustments;
+  const updateAdj = (patch: Partial<typeof adj>) => {
+    onUpdateClip(selectedClip.id, {
+      adjustments: { ...adj, ...patch },
+    });
+  };
+  const chroma = selectedClip.chromaKey || {
+    enabled: false,
+    color: '#00FF00',
+    similarity: 35,
+    feather: 15,
+  };
+  const mask = selectedClip.mask || { shape: 'none', feather: 6, invert: false };
+
+  return (
+    <aside className="w-[292px] shrink-0 bg-[#18181C] border-l border-[#2A2A32] flex flex-col h-full overflow-hidden">
+      <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+        <h2 className="text-xs font-semibold text-[#00E5D4] truncate pr-2">
+          {selectedClip.trackType === 'overlay' ? 'Overlay' : 'Video'} · {selectedClip.name}
+        </h2>
+        <button
+          onClick={() => onDeleteClip(selectedClip.id)}
+          title="Delete Clip"
+          className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="grid grid-cols-6 border-b border-[#26262E] bg-[#141418] shrink-0">
+        {(['basic', 'mask', 'enhance', 'cutout', 'speed', 'animation'] as const).map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setVideoTab(tab)}
+            className={`py-2 text-[10px] font-medium capitalize border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              videoTab === tab
+                ? 'border-[#00E5D4] text-[#00E5D4]'
+                : 'border-transparent text-[#8F94A3] hover:text-white'
+            }`}
+          >
+            {tab === 'animation' ? 'Anim' : tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        {videoTab === 'basic' && evalTf && (
+          <>
+            <KeyframeControls
+              clip={selectedClip}
+              playheadTime={playheadTime}
+              onUpdateClip={onUpdateClip}
+              onSeek={onSeek}
+            />
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] font-semibold text-[#C8CCD6]">Transform</span>
+              <button
+                onClick={() =>
+                  onUpdateClip(selectedClip.id, {
+                    scale: 1,
+                    x: 0,
+                    y: 0,
+                    rotation: 0,
+                    opacity: 1,
+                    flipH: false,
+                    flipV: false,
+                    keyframes: [],
+                    mask: { shape: 'none', feather: 6, invert: false },
+                  })
+                }
+                className="text-[11px] text-[#00E5D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            </div>
+
+            <SliderRow
+              label="Scale"
+              value={Math.round(evalTf.scale * 100)}
+              min={15}
+              max={300}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { scale: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Position X"
+              value={Math.round(evalTf.x * 100)}
+              min={-80}
+              max={80}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { x: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Position Y"
+              value={Math.round(evalTf.y * 100)}
+              min={-80}
+              max={80}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { y: val / 100 }))
+              }
+            />
+            <SliderRow
+              label="Rotation"
+              value={Math.round(evalTf.rotation)}
+              min={-180}
+              max={180}
+              unit="°"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { rotation: val }))
+              }
+            />
+            <SliderRow
+              label="Opacity"
+              value={Math.round(evalTf.opacity * 100)}
+              min={0}
+              max={100}
+              unit="%"
+              hasKeyframes={hasKfs}
+              keyframeActive={isAtKf}
+              onToggleKeyframe={handleToggleKf}
+              onChange={(val) =>
+                onUpdateClip(selectedClip.id, applyTransformPatch(selectedClip, playheadTime, { opacity: val / 100 }))
+              }
+            />
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                onClick={() => onUpdateClip(selectedClip.id, { flipH: !selectedClip.flipH })}
+                className={`py-1.5 rounded border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  selectedClip.flipH
+                    ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                    : 'bg-[#22222A] border-[#32323E] text-[#C8CCD6]'
+                }`}
+              >
+                <FlipHorizontal className="w-3.5 h-3.5" />
+                Flip H
+              </button>
+              <button
+                onClick={() => onUpdateClip(selectedClip.id, { flipV: !selectedClip.flipV })}
+                className={`py-1.5 rounded border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  selectedClip.flipV
+                    ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                    : 'bg-[#22222A] border-[#32323E] text-[#C8CCD6]'
+                }`}
+              >
+                <FlipVertical className="w-3.5 h-3.5" />
+                Flip V
+              </button>
+            </div>
+
+            {selectedClip.trackType === 'video' && (
+              <label className="flex items-center justify-between text-[11px] text-[#B8BCC8] pt-2 border-t border-[#26262E] cursor-pointer">
+                <span>Blur Canvas Backdrop</span>
+                <input
+                  type="checkbox"
+                  checked={selectedClip.bgBlurBackdrop ?? true}
+                  onChange={(e) =>
+                    onUpdateClip(selectedClip.id, { bgBlurBackdrop: e.target.checked })
+                  }
+                  className="accent-[#00E5D4]"
+                />
+              </label>
+            )}
+          </>
+        )}
+
+        {videoTab === 'mask' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-[#C8CCD6]">Mask Shape</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateClip(selectedClip.id, {
+                    mask: { shape: 'none', feather: 6, invert: false },
+                  })
+                }
+                className="text-[11px] text-[#00E5D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'none', label: 'None' },
+                  { id: 'circle', label: 'Circle' },
+                  { id: 'rectangle', label: 'Rectangle' },
+                  { id: 'filmstrip', label: 'Filmstrip' },
+                  { id: 'splitH', label: 'Split H' },
+                  { id: 'splitV', label: 'Split V' },
+                ] as { id: MaskShape; label: string }[]
+              ).map((item) => {
+                const isActive = mask.shape === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateClip(selectedClip.id, {
+                        mask: { ...mask, shape: item.id },
+                      })
+                    }
+                    className={`py-2.5 px-1.5 rounded-md border flex flex-col items-center gap-1.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                        : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6] hover:border-[#424250]'
+                    }`}
+                  >
+                    <div className="w-6 h-5 flex items-center justify-center">
+                      {item.id === 'none' && (
+                        <span className="w-4 h-4 rounded-full border border-dashed border-current opacity-60" />
+                      )}
+                      {item.id === 'circle' && (
+                        <span className="w-4 h-4 rounded-full border-2 border-current" />
+                      )}
+                      {item.id === 'rectangle' && (
+                        <span className="w-5 h-3.5 rounded-[3px] border-2 border-current" />
+                      )}
+                      {item.id === 'filmstrip' && (
+                        <span className="w-5 h-2 rounded-[2px] bg-current/30 border border-current" />
+                      )}
+                      {item.id === 'splitH' && (
+                        <span className="w-5 h-3.5 border-t-2 border-current bg-current/20" />
+                      )}
+                      {item.id === 'splitV' && (
+                        <span className="w-5 h-3.5 border-l-2 border-current bg-current/20" />
+                      )}
+                    </div>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 border-t border-[#26262E] space-y-3">
+              <SliderRow
+                label="Feather"
+                value={mask.feather}
+                min={0}
+                max={50}
+                unit="px"
+                onChange={(val) =>
+                  onUpdateClip(selectedClip.id, {
+                    mask: { ...mask, feather: val },
+                  })
+                }
+              />
+
+              <label className="flex items-center justify-between p-2.5 rounded-md bg-[#22222A] border border-[#2F2F39] text-xs text-[#E2E4E9] cursor-pointer">
+                <span>Invert Mask</span>
+                <input
+                  type="checkbox"
+                  checked={mask.invert}
+                  onChange={(e) =>
+                    onUpdateClip(selectedClip.id, {
+                      mask: { ...mask, invert: e.target.checked },
+                    })
+                  }
+                  className="accent-[#00E5D4] w-4 h-4"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {videoTab === 'enhance' && (
+          <>
+            <button
+              onClick={onOpenEnhanceStudio}
+              className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              Before / After Enhance Studio
+            </button>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] font-semibold text-[#C8CCD6]">Color & HD Clarity</span>
+              <button
+                onClick={() =>
+                  onUpdateClip(selectedClip.id, {
+                    filterPreset: 'none',
+                    adjustments: { ...DEFAULT_ADJUSTMENTS },
+                  })
+                }
+                className="text-[11px] text-[#00E5D4] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+            </div>
+
+            <SliderRow
+              label="HD Sharpen"
+              value={adj.sharpen}
+              min={0}
+              max={100}
+              onChange={(val) => updateAdj({ sharpen: val })}
+            />
+            <SliderRow
+              label="Clarity"
+              value={adj.clarity}
+              min={0}
+              max={100}
+              onChange={(val) => updateAdj({ clarity: val })}
+            />
+            <SliderRow
+              label="Skin Smooth"
+              value={adj.skinSmooth}
+              min={0}
+              max={100}
+              onChange={(val) => updateAdj({ skinSmooth: val })}
+            />
+            <SliderRow
+              label="Vibrance"
+              value={adj.vibrance}
+              min={-100}
+              max={100}
+              onChange={(val) => updateAdj({ vibrance: val })}
+            />
+            <SliderRow
+              label="Highlights"
+              value={adj.highlights}
+              min={-100}
+              max={100}
+              onChange={(val) => updateAdj({ highlights: val })}
+            />
+            <SliderRow
+              label="Shadows"
+              value={adj.shadows}
+              min={-100}
+              max={100}
+              onChange={(val) => updateAdj({ shadows: val })}
+            />
+            <SliderRow
+              label="Brightness"
+              value={adj.brightness}
+              min={-60}
+              max={60}
+              onChange={(val) => updateAdj({ brightness: val })}
+            />
+            <SliderRow
+              label="Contrast"
+              value={adj.contrast}
+              min={-60}
+              max={80}
+              onChange={(val) => updateAdj({ contrast: val })}
+            />
+            <SliderRow
+              label="Saturation"
+              value={adj.saturation}
+              min={-100}
+              max={100}
+              onChange={(val) => updateAdj({ saturation: val })}
+            />
+            <SliderRow
+              label="Temperature"
+              value={adj.temperature}
+              min={-60}
+              max={60}
+              onChange={(val) => updateAdj({ temperature: val })}
+            />
+            <SliderRow
+              label="Vignette"
+              value={adj.vignette}
+              min={0}
+              max={100}
+              onChange={(val) => updateAdj({ vignette: val })}
+            />
+
+            <div className="pt-2 border-t border-[#26262E]">
+              <span className="text-[11px] text-[#9CA1B0] block mb-2">Filter Presets</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {FILTER_PRESETS.map((fp) => (
+                  <button
+                    key={fp.id}
+                    onClick={() =>
+                      onUpdateClip(selectedClip.id, {
+                        filterPreset: fp.id,
+                        adjustments: { ...DEFAULT_ADJUSTMENTS, ...fp.adjustments },
+                      })
+                    }
+                    className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
+                      selectedClip.filterPreset === fp.id
+                        ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                        : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                    }`}
+                  >
+                    {fp.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {videoTab === 'cutout' && (
+          <div className="space-y-4">
+            {/* Dress & Outfit Changer */}
+            <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                  <Shirt className="w-3.5 h-3.5 text-[#00E5D4]" />
+                  Dress & Outfit Studio
+                </span>
+                {selectedClip.dressSwap?.enabled && (
+                  <button
+                    onClick={() => onUpdateClip(selectedClip.id, { dressSwap: undefined })}
+                    className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-[#9CA1B0]">
+                Change outfit colors, apply silk/zari/denim textures, or fit outfit overlays on this clip.
+              </p>
+              <button
+                onClick={onOpenDressStudio}
+                className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold cursor-pointer"
+              >
+                Edit Dress / Outfit
+              </button>
+            </div>
+
+            {/* Chroma Key / Green Screen */}
+            <div className="pt-2 border-t border-[#26262E] space-y-3">
+              <label className="flex items-center justify-between text-xs font-semibold text-white cursor-pointer">
+                <span>Chroma Key (Green Screen)</span>
+                <input
+                  type="checkbox"
+                  checked={chroma.enabled}
+                  onChange={(e) =>
+                    onUpdateClip(selectedClip.id, {
+                      chromaKey: { ...chroma, enabled: e.target.checked },
+                    })
+                  }
+                  className="accent-[#00E5D4]"
+                />
+              </label>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-[#9CA1B0]">Key Color</span>
+                <div className="flex items-center gap-1.5">
+                  {['#00FF00', '#0047FF', '#FFFFFF'].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() =>
+                        onUpdateClip(selectedClip.id, {
+                          chromaKey: { ...chroma, enabled: true, color: c },
+                        })
+                      }
+                      style={{ backgroundColor: c }}
+                      className="w-5 h-5 rounded border border-white/25 cursor-pointer"
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={chroma.color}
+                    onChange={(e) =>
+                      onUpdateClip(selectedClip.id, {
+                        chromaKey: { ...chroma, enabled: true, color: e.target.value },
+                      })
+                    }
+                    className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <SliderRow
+                label="Strength / Similarity"
+                value={chroma.similarity}
+                min={5}
+                max={100}
+                unit="%"
+                onChange={(val) =>
+                  onUpdateClip(selectedClip.id, {
+                    chromaKey: { ...chroma, similarity: val },
+                  })
+                }
+              />
+
+              <SliderRow
+                label="Edge Feather / Spill"
+                value={chroma.feather}
+                min={0}
+                max={100}
+                unit="%"
+                onChange={(val) =>
+                  onUpdateClip(selectedClip.id, {
+                    chromaKey: { ...chroma, feather: val },
+                  })
+                }
+              />
+            </div>
+          </div>
+        )}
+
+        {videoTab === 'speed' && (() => {
+          const activeCurve = selectedClip.speedCurve || 'linear';
+          const curvePts = getSpeedCurvePoints(activeCurve);
+          const svgW = 220;
+          const svgH = 66;
+          const pad = 8;
+          const toX = (t: number) => pad + t * (svgW - pad * 2);
+          const toY = (s: number) => svgH - pad - ((Math.min(2.6, Math.max(0.25, s)) - 0.25) / 2.35) * (svgH - pad * 2);
+          const pathD = curvePts
+            .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.t).toFixed(1)} ${toY(p.s).toFixed(1)}`)
+            .join(' ');
+          const mbEnabled = Boolean(selectedClip.motionBlur);
+          const mbAmount = selectedClip.motionBlurAmount ?? 55;
+
+          return (
+            <>
+              <div className="space-y-2">
+                <label className="text-[11px] font-medium text-[#9CA1B0] block">Playback Speed</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[0.5, 0.75, 1, 1.5, 2, 3].map((spd) => (
+                    <button
+                      key={spd}
+                      onClick={() => onUpdateClip(selectedClip.id, { speed: spd })}
+                      className={`py-1.5 rounded border text-xs font-mono tabular-nums cursor-pointer ${
+                        selectedClip.speed === spd
+                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                          : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <SliderRow
+                label="Custom Speed"
+                value={selectedClip.speed}
+                min={0.25}
+                max={4}
+                step={0.05}
+                unit="x"
+                onChange={(val) => onUpdateClip(selectedClip.id, { speed: val })}
+              />
+
+              {/* Speed Curve Presets + Live Curve Graph */}
+              <div className="space-y-2 pt-2 border-t border-[#26262E]">
+                <label className="text-[11px] font-semibold text-[#C8CCD6] block">Speed Curve</label>
+                <div className="p-2 rounded-lg bg-[#141418] border border-[#272732]">
+                  <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-16 overflow-visible">
+                    <line
+                      x1={pad}
+                      y1={toY(1)}
+                      x2={svgW - pad}
+                      y2={toY(1)}
+                      stroke="#343442"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="#00E5D4"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {curvePts.map((p, idx) => (
+                      <circle
+                        key={idx}
+                        cx={toX(p.t)}
+                        cy={toY(p.s)}
+                        r="3"
+                        fill="#FFFFFF"
+                        stroke="#00E5D4"
+                        strokeWidth="1.5"
+                      />
+                    ))}
+                  </svg>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'linear', label: 'Linear', speed: 1 },
+                      { id: 'hero', label: 'Hero', speed: 1 },
+                      { id: 'montage', label: 'Montage', speed: 1.25 },
+                      { id: 'bullet', label: 'Bullet', speed: 0.9 },
+                      { id: 'jumpCut', label: 'Jump Cut', speed: 1.4 },
+                    ] as { id: SpeedCurvePreset; label: string; speed: number }[]
+                  ).map((sc) => (
+                    <button
+                      key={sc.id}
+                      onClick={() =>
+                        onUpdateClip(selectedClip.id, { speedCurve: sc.id, speed: sc.speed })
+                      }
+                      className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
+                        activeCurve === sc.id
+                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                          : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optical Motion Blur */}
+              <div className="p-2.5 rounded-lg bg-[#202028] border border-[#2D2D38] space-y-2.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Motion Blur</div>
+                    <div className="text-[10px] text-[#858A99]">Smooth optical shutter drag</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={mbEnabled}
+                    onChange={(e) =>
+                      onUpdateClip(selectedClip.id, {
+                        motionBlur: e.target.checked,
+                        motionBlurAmount: selectedClip.motionBlurAmount ?? 55,
+                      })
+                    }
+                    className="accent-[#00E5D4] w-4 h-4"
+                  />
+                </label>
+
+                {mbEnabled && (
+                  <SliderRow
+                    label="Blur Strength"
+                    value={mbAmount}
+                    min={10}
+                    max={100}
+                    unit="%"
+                    onChange={(val) => onUpdateClip(selectedClip.id, { motionBlurAmount: val })}
+                  />
+                )}
+              </div>
+
+              <SliderRow
+                label="Clip Volume"
+                value={Math.round(selectedClip.volume * 100)}
+                min={0}
+                max={200}
+                unit="%"
+                onChange={(val) => onUpdateClip(selectedClip.id, { volume: val / 100 })}
+              />
+
+              <SliderRow
+                label="Fade In"
+                value={selectedClip.fadeIn}
+                min={0}
+                max={2.5}
+                step={0.1}
+                unit="s"
+                onChange={(val) => onUpdateClip(selectedClip.id, { fadeIn: val })}
+              />
+
+              <SliderRow
+                label="Fade Out"
+                value={selectedClip.fadeOut}
+                min={0}
+                max={2.5}
+                step={0.1}
+                unit="s"
+                onChange={(val) => onUpdateClip(selectedClip.id, { fadeOut: val })}
+              />
+            </>
+          );
+        })()}
+
+        {videoTab === 'animation' && (
+          <>
+            <div className="space-y-2">
+              <label className="text-[11px] font-medium text-[#9CA1B0] block">Motion Animation</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'none', label: 'None' },
+                    { id: 'fadeIn', label: 'Fade In' },
+                    { id: 'zoomIn', label: 'Zoom In' },
+                    { id: 'zoomOut', label: 'Zoom Out' },
+                    { id: 'slideUp', label: 'Slide Up' },
+                    { id: 'slideLeft', label: 'Slide Left' },
+                    { id: 'kenBurns', label: 'Ken Burns' },
+                    { id: 'spinIn', label: 'Spin In' },
+                    { id: 'shakeIn', label: 'Shake In' },
+                  ] as { id: AnimationType; label: string }[]
+                ).map((an) => (
+                  <button
+                    key={an.id}
+                    onClick={() => onUpdateClip(selectedClip.id, { animation: an.id })}
+                    className={`py-2 px-2 rounded border text-xs font-medium cursor-pointer ${
+                      selectedClip.animation === an.id
+                        ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                        : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                    }`}
+                  >
+                    {an.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {selectedClip.trackType === 'video' && (
+              <div className="pt-3 border-t border-[#26262E] space-y-2">
+                <label className="text-[11px] font-medium text-[#9CA1B0] block">
+                  Incoming Transition
+                </label>
+                <select
+                  value={selectedClip.transitionIn?.type || 'none'}
+                  onChange={(e) => {
+                    const type = e.target.value as TransitionType;
+                    const preset = TRANSITION_PRESETS.find((p) => p.id === type);
+                    onUpdateClip(selectedClip.id, {
+                      transitionIn: {
+                        type,
+                        duration: preset?.defaultDuration || 0.6,
+                      },
+                    });
+                  }}
+                  className="w-full bg-[#22222A] border border-[#32323E] rounded px-2.5 py-1.5 text-xs text-white outline-none"
+                >
+                  {TRANSITION_PRESETS.map((tr) => (
+                    <option key={tr.id} value={tr.id}>
+                      {tr.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedClip.transitionIn && selectedClip.transitionIn.type !== 'none' && (
+                  <SliderRow
+                    label="Transition Duration"
+                    value={selectedClip.transitionIn.duration}
+                    min={0.2}
+                    max={2.0}
+                    step={0.1}
+                    unit="s"
+                    onChange={(val) =>
+                      onUpdateClip(selectedClip.id, {
+                        transitionIn: { ...selectedClip.transitionIn!, duration: val },
+                      })
+                    }
+                  />
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

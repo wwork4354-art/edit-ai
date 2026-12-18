@@ -1,0 +1,937 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DressStudioModal } from './components/DressStudioModal';
+import { EnhanceStudioModal } from './components/EnhanceStudioModal';
+import { ExportModal } from './components/ExportModal';
+import { InspectorPanel } from './components/InspectorPanel';
+import { LeftSidebar } from './components/LeftSidebar';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import { Timeline } from './components/Timeline';
+import { TopBar } from './components/TopBar';
+import { VideoPreview } from './components/VideoPreview';
+import {
+  BUILTIN_AUDIO,
+  BUILTIN_MEDIA,
+  createBaseClip,
+  createStarterProject,
+  DEFAULT_ADJUSTMENTS,
+  FILTER_PRESETS,
+} from './data/presets';
+import {
+  AspectRatio,
+  ColorAdjustments,
+  DressSwapConfig,
+  FilterPresetId,
+  MediaItem,
+  ProjectState,
+  SidebarTab,
+  StickerData,
+  TextData,
+  TimelineClip,
+  TrackType,
+  TransitionType,
+  VideoEffectId,
+} from './types/editor';
+import { audioEngine, extractAudioWaveform } from './utils/audioSynth';
+import { MediaCacheEntry } from './utils/canvasRenderer';
+import {
+  evaluateSpeedCurveMediaTime,
+  getInstantSpeedAtTime,
+  getLocalTimeForClip,
+  toggleKeyframeAtTime,
+} from './utils/keyframes';
+
+const STORAGE_KEY = 'clipcut_project_v1';
+
+function loadInitialProject(): ProjectState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ProjectState;
+      if (parsed && Array.isArray(parsed.clips)) {
+        const nonBlobMedia = (parsed.media || []).filter(
+          (m) => !m.url.startsWith('blob:')
+        );
+        const mergedMediaMap = new Map<string, MediaItem>();
+        [...BUILTIN_MEDIA, ...BUILTIN_AUDIO, ...nonBlobMedia].forEach((m) =>
+          mergedMediaMap.set(m.id, m)
+        );
+        return {
+          ...parsed,
+          media: Array.from(mergedMediaMap.values()),
+        };
+      }
+    }
+  } catch {
+    // Fallback to starter project
+  }
+  return createStarterProject();
+}
+
+export default function App() {
+  const [project, setProject] = useState<ProjectState>(() => loadInitialProject());
+  const [historyPast, setHistoryPast] = useState<TimelineClip[][]>([]);
+  const [historyFuture, setHistoryFuture] = useState<TimelineClip[][]>([]);
+
+  const [activeTab, setActiveTab] = useState<SidebarTab>('media');
+  const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-1');
+  const [playheadTime, setPlayheadTime] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [masterMuted, setMasterMuted] = useState<boolean>(false);
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
+  const [pixelsPerSecond, setPixelsPerSecond] = useState<number>(52);
+  const [showExport, setShowExport] = useState<boolean>(false);
+  const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
+  const [showEnhanceStudio, setShowEnhanceStudio] = useState<boolean>(false);
+  const [showDressStudio, setShowDressStudio] = useState<boolean>(false);
+  const [lastSavedText, setLastSavedText] = useState<string>('Saved locally');
+  const [mediaVersion, setMediaVersion] = useState<number>(0);
+
+  const mediaCacheRef = useRef<Map<string, MediaCacheEntry>>(new Map());
+  const rafRef = useRef<number | null>(null);
+  const playStartPerfRef = useRef<number>(0);
+  const playStartTimelineRef = useRef<number>(0);
+
+  const totalDuration = useMemo(() => {
+    if (project.clips.length === 0) return 0;
+    return Math.max(...project.clips.map((c) => c.startTime + c.duration));
+  }, [project.clips]);
+
+  useEffect(() => {
+    try {
+      const serializable: ProjectState = {
+        ...project,
+        media: project.media.filter((m) => !m.url.startsWith('blob:') && !m.url.startsWith('data:')),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+      setLastSavedText('Saved locally');
+    } catch {
+      // Ignore quota errors
+    }
+  }, [project]);
+
+  useEffect(() => {
+    const cache = mediaCacheRef.current;
+    for (const item of project.media) {
+      if (item.type === 'audio') continue;
+      if (cache.has(item.id)) continue;
+
+      if (item.type === 'image') {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const entry: MediaCacheEntry = { type: 'image', element: img, loaded: false };
+        cache.set(item.id, entry);
+        img.onload = () => {
+          entry.loaded = true;
+          setMediaVersion((v) => v + 1);
+        };
+        img.src = item.url;
+      } else if (item.type === 'video') {
+        const vid = document.createElement('video');
+        vid.crossOrigin = 'anonymous';
+        vid.preload = 'auto';
+        vid.playsInline = true;
+        vid.muted = true;
+        const entry: MediaCacheEntry = { type: 'video', element: vid, loaded: false };
+        cache.set(item.id, entry);
+        vid.onloadeddata = () => {
+          entry.loaded = true;
+          setMediaVersion((v) => v + 1);
+        };
+        vid.src = item.url;
+      }
+    }
+
+    void audioEngine.preloadMediaAudio(project.media);
+  }, [project.media]);
+
+  useEffect(() => {
+    if (isPlaying) return;
+    const cache = mediaCacheRef.current;
+    for (const clip of project.clips) {
+      if (
+        (clip.trackType === 'video' || clip.trackType === 'overlay') &&
+        clip.mediaId &&
+        playheadTime >= clip.startTime &&
+        playheadTime < clip.startTime + clip.duration
+      ) {
+        const entry = cache.get(clip.mediaId);
+        if (entry && entry.type === 'video' && entry.loaded) {
+          const vid = entry.element as HTMLVideoElement;
+          const localTime = Math.max(0, playheadTime - clip.startTime);
+          const target = evaluateSpeedCurveMediaTime(clip, localTime);
+          if (Math.abs(vid.currentTime - target) > 0.04) {
+            vid.currentTime = Math.min(vid.duration || target, target);
+          }
+        }
+      }
+    }
+  }, [playheadTime, isPlaying, project.clips]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      audioEngine.stopAll();
+      for (const [, entry] of mediaCacheRef.current) {
+        if (entry.type === 'video') {
+          (entry.element as HTMLVideoElement).pause();
+        }
+      }
+      return;
+    }
+
+    const startAt = playheadTime >= totalDuration ? 0 : playheadTime;
+    playStartTimelineRef.current = startAt;
+    playStartPerfRef.current = performance.now();
+
+    audioEngine.setMasterMuted(masterMuted);
+    audioEngine.startPlayback(project.clips, project.media, startAt, false);
+
+    const step = () => {
+      const elapsed = (performance.now() - playStartPerfRef.current) / 1000;
+      const nextTime = playStartTimelineRef.current + elapsed;
+
+      if (nextTime >= totalDuration && totalDuration > 0) {
+        setPlayheadTime(totalDuration);
+        setIsPlaying(false);
+        return;
+      }
+
+      for (const clip of project.clips) {
+        if ((clip.trackType === 'video' || clip.trackType === 'overlay') && clip.mediaId) {
+          const entry = mediaCacheRef.current.get(clip.mediaId);
+          if (entry && entry.type === 'video' && entry.loaded) {
+            const vid = entry.element as HTMLVideoElement;
+            const isActive = nextTime >= clip.startTime && nextTime < clip.startTime + clip.duration;
+            if (isActive) {
+              const localTime = Math.max(0, nextTime - clip.startTime);
+              const instSpeed = getInstantSpeedAtTime(clip, localTime);
+              vid.playbackRate = Math.max(0.25, Math.min(4, instSpeed));
+              vid.muted = masterMuted || clip.muted || clip.volume === 0;
+              vid.volume = Math.min(1, clip.volume);
+              const desired = evaluateSpeedCurveMediaTime(clip, localTime);
+              if (vid.paused) {
+                vid.currentTime = desired;
+                void vid.play().catch(() => {});
+              } else if (Math.abs(vid.currentTime - desired) > 0.25) {
+                vid.currentTime = desired;
+              }
+            } else if (!vid.paused) {
+              vid.pause();
+            }
+          }
+        }
+      }
+
+      setPlayheadTime(nextTime);
+      rafRef.current = requestAnimationFrame(step);
+    };
+
+    rafRef.current = requestAnimationFrame(step);
+
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      audioEngine.stopAll();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying]);
+
+  const commitClipsChange = useCallback((updater: (prev: TimelineClip[]) => TimelineClip[]) => {
+    setProject((prev) => {
+      setHistoryPast((h) => [...h.slice(-39), prev.clips]);
+      setHistoryFuture([]);
+      return { ...prev, clips: updater(prev.clips) };
+    });
+  }, []);
+
+  const handleUpdateClip = useCallback(
+    (clipId: string, patch: Partial<TimelineClip>, recordHistory = true) => {
+      setProject((prev) => {
+        if (recordHistory) {
+          setHistoryPast((h) => [...h.slice(-39), prev.clips]);
+          setHistoryFuture([]);
+        }
+        return {
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+        };
+      });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setProject((curr) => {
+        setHistoryFuture((f) => [curr.clips, ...f]);
+        return { ...curr, clips: previous };
+      });
+      return past.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((future) => {
+      if (future.length === 0) return future;
+      const next = future[0];
+      setProject((curr) => {
+        setHistoryPast((p) => [...p, curr.clips]);
+        return { ...curr, clips: next };
+      });
+      return future.slice(1);
+    });
+  }, []);
+
+  const importSingleFile = async (file: File): Promise<MediaItem | null> => {
+    const url = URL.createObjectURL(file);
+    const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    if (file.type.startsWith('image/')) {
+      return {
+        id,
+        name: file.name,
+        type: 'image',
+        url,
+        thumbnailUrl: url,
+        duration: 4.5,
+        isBuiltIn: false,
+      };
+    } else if (file.type.startsWith('video/')) {
+      const meta = await new Promise<{ duration: number; thumb?: string; w: number; h: number }>((resolve) => {
+        const v = document.createElement('video');
+        v.preload = 'metadata';
+        v.muted = true;
+        v.onloadeddata = () => {
+          v.currentTime = Math.min(0.5, v.duration * 0.25);
+        };
+        v.onseeked = () => {
+          try {
+            const c = document.createElement('canvas');
+            c.width = 320;
+            c.height = 180;
+            const cx = c.getContext('2d');
+            cx?.drawImage(v, 0, 0, 320, 180);
+            resolve({
+              duration: v.duration || 6,
+              thumb: c.toDataURL('image/jpeg', 0.7),
+              w: v.videoWidth || 1280,
+              h: v.videoHeight || 720,
+            });
+          } catch {
+            resolve({ duration: v.duration || 6, w: 1280, h: 720 });
+          }
+        };
+        v.onerror = () => resolve({ duration: 6, w: 1280, h: 720 });
+        v.src = url;
+      });
+
+      return {
+        id,
+        name: file.name,
+        type: 'video',
+        url,
+        thumbnailUrl: meta.thumb,
+        duration: Number(meta.duration.toFixed(2)),
+        width: meta.w,
+        height: meta.h,
+        isBuiltIn: false,
+      };
+    } else if (file.type.startsWith('audio/')) {
+      const info = await extractAudioWaveform(url);
+      return {
+        id,
+        name: file.name,
+        type: 'audio',
+        url,
+        duration: Number(info.duration.toFixed(2)),
+        waveform: info.waveform,
+        isBuiltIn: false,
+        category: 'Music',
+      };
+    }
+    return null;
+  };
+
+  const handleImportFiles = async (files: FileList) => {
+    const newItems: MediaItem[] = [];
+    for (const file of Array.from(files)) {
+      const item = await importSingleFile(file);
+      if (item) newItems.push(item);
+    }
+    if (newItems.length > 0) {
+      setProject((prev) => ({
+        ...prev,
+        media: [...newItems, ...prev.media],
+      }));
+    }
+  };
+
+  const getTrackEndTime = (trackType: TrackType, clips: TimelineClip[]): number => {
+    const same = clips.filter((c) => c.trackType === trackType);
+    if (same.length === 0) return 0;
+    return Math.max(...same.map((c) => c.startTime + c.duration));
+  };
+
+  const handleAddMediaClip = (media: MediaItem, track: 'video' | 'overlay' | 'audio') => {
+    const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    commitClipsChange((prev) => {
+      const startTime =
+        track === 'video' ? getTrackEndTime('video', prev) : Number(playheadTime.toFixed(2));
+      const newClip = createBaseClip({
+        id: clipId,
+        trackType: track,
+        mediaId: media.id,
+        name: media.name,
+        startTime,
+        duration: media.duration,
+        sourceDuration: media.type === 'image' ? 60 : media.duration,
+      });
+      return [...prev, newClip];
+    });
+    setSelectedClipId(clipId);
+  };
+
+  const handleAddExternalAudioClip = (song: MediaItem) => {
+    setProject((prev) => {
+      const exists = prev.media.some((m) => m.id === song.id);
+      return exists ? prev : { ...prev, media: [song, ...prev.media] };
+    });
+    handleAddMediaClip(song, 'audio');
+  };
+
+  const handleImportAndAddToMain = async (file: File) => {
+    const item = await importSingleFile(file);
+    if (!item) return;
+    setProject((prev) => ({ ...prev, media: [item, ...prev.media] }));
+    if (item.type !== 'audio') {
+      handleAddMediaClip(item, 'video');
+    }
+  };
+
+  const handleAddOutfitOverlay = (name: string, dataUrl: string) => {
+    const mediaId = `outfit-${Date.now()}`;
+    const mediaItem: MediaItem = {
+      id: mediaId,
+      name,
+      type: 'image',
+      url: dataUrl,
+      thumbnailUrl: dataUrl,
+      duration: 4.5,
+      isBuiltIn: false,
+    };
+    setProject((prev) => ({ ...prev, media: [mediaItem, ...prev.media] }));
+    const clipId = `overlay-${Date.now()}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType: 'overlay',
+        mediaId,
+        name,
+        startTime: Number(playheadTime.toFixed(2)),
+        duration: 4.5,
+        sourceDuration: 60,
+        scale: 1.0,
+      }),
+    ]);
+    setSelectedClipId(clipId);
+  };
+
+  const handleDropMediaToTrack = (mediaId: string, trackType: TrackType, startTime: number) => {
+    const media = project.media.find((m) => m.id === mediaId);
+    if (!media) return;
+    if (media.type === 'audio' && trackType !== 'audio') return;
+    if (media.type !== 'audio' && trackType !== 'video' && trackType !== 'overlay') return;
+
+    const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType,
+        mediaId: media.id,
+        name: media.name,
+        startTime,
+        duration: media.duration,
+        sourceDuration: media.type === 'image' ? 60 : media.duration,
+      }),
+    ]);
+    setSelectedClipId(clipId);
+  };
+
+  const handleAddTextClip = (templateName: string, data: TextData) => {
+    const clipId = `text-${Date.now()}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType: 'text',
+        name: data.content.slice(0, 24) || templateName,
+        startTime: Number(playheadTime.toFixed(2)),
+        duration: 3.5,
+        sourceDuration: 60,
+        textData: data,
+      }),
+    ]);
+    setSelectedClipId(clipId);
+  };
+
+  const handleAddStickerClip = (name: string, data: StickerData) => {
+    const clipId = `sticker-${Date.now()}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType: 'sticker',
+        name,
+        startTime: Number(playheadTime.toFixed(2)),
+        duration: 3.5,
+        sourceDuration: 60,
+        stickerData: data,
+      }),
+    ]);
+    setSelectedClipId(clipId);
+  };
+
+  const findTargetVisualClip = (): TimelineClip | undefined => {
+    const sel = project.clips.find((c) => c.id === selectedClipId);
+    if (sel && (sel.trackType === 'video' || sel.trackType === 'overlay')) return sel;
+    return project.clips.find(
+      (c) =>
+        c.trackType === 'video' &&
+        playheadTime >= c.startTime &&
+        playheadTime < c.startTime + c.duration
+    );
+  };
+
+  const handleApplyFilter = (presetId: FilterPresetId) => {
+    const target = findTargetVisualClip();
+    if (!target) return;
+    const preset = FILTER_PRESETS.find((f) => f.id === presetId);
+    if (!preset) return;
+    handleUpdateClip(target.id, {
+      filterPreset: presetId,
+      adjustments: { ...DEFAULT_ADJUSTMENTS, ...preset.adjustments },
+    });
+    setSelectedClipId(target.id);
+  };
+
+  const handleApplyEnhancePreset = (adj: Partial<ColorAdjustments>) => {
+    const target = findTargetVisualClip();
+    if (!target) return;
+    handleUpdateClip(target.id, {
+      adjustments: { ...DEFAULT_ADJUSTMENTS, ...adj },
+    });
+    setSelectedClipId(target.id);
+  };
+
+  const handleEnableChromaKey = (color: string) => {
+    const target = findTargetVisualClip();
+    if (!target) return;
+    handleUpdateClip(target.id, {
+      chromaKey: {
+        enabled: true,
+        color,
+        similarity: 38,
+        feather: 16,
+      },
+    });
+    setSelectedClipId(target.id);
+  };
+
+  const handleApplyEffect = (effectId: VideoEffectId) => {
+    const target = findTargetVisualClip();
+    if (!target) return;
+    handleUpdateClip(target.id, { effect: effectId });
+    setSelectedClipId(target.id);
+  };
+
+  const handleApplyTransition = (type: TransitionType, duration: number) => {
+    const sel = project.clips.find((c) => c.id === selectedClipId && c.trackType === 'video');
+    const fallback = project.clips
+      .filter((c) => c.trackType === 'video')
+      .sort((a, b) => a.startTime - b.startTime)[1];
+    const target = sel || fallback;
+    if (!target) return;
+    handleUpdateClip(target.id, { transitionIn: { type, duration } });
+    setSelectedClipId(target.id);
+  };
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const t = playheadTime;
+    const candidate =
+      project.clips.find(
+        (c) =>
+          c.id === selectedClipId &&
+          t > c.startTime + 0.15 &&
+          t < c.startTime + c.duration - 0.15
+      ) ||
+      project.clips.find(
+        (c) =>
+          c.trackType === 'video' &&
+          t > c.startTime + 0.15 &&
+          t < c.startTime + c.duration - 0.15
+      );
+
+    if (!candidate) return;
+
+    const firstDur = Number((t - candidate.startTime).toFixed(3));
+    const secondDur = Number((candidate.duration - firstDur).toFixed(3));
+    const existingKfs = candidate.keyframes || [];
+    const leftKfs = existingKfs.filter((kf) => kf.time < firstDur);
+    const rightKfs = existingKfs
+      .filter((kf) => kf.time >= firstDur)
+      .map((kf) => ({ ...kf, time: Number((kf.time - firstDur).toFixed(3)) }));
+
+    const rightClip: TimelineClip = {
+      ...candidate,
+      id: `${candidate.id}-part-${Date.now().toString().slice(-4)}`,
+      startTime: Number(t.toFixed(3)),
+      duration: secondDur,
+      trimStart: Number((candidate.trimStart + firstDur * candidate.speed).toFixed(3)),
+      keyframes: rightKfs,
+      transitionIn: undefined,
+    };
+
+    commitClipsChange((prev) =>
+      prev.flatMap((c) =>
+        c.id === candidate.id ? [{ ...c, duration: firstDur, keyframes: leftKfs }, rightClip] : [c]
+      )
+    );
+    setSelectedClipId(rightClip.id);
+  }, [playheadTime, project.clips, selectedClipId, commitClipsChange]);
+
+  const handleToggleKeyframeAtPlayhead = useCallback(() => {
+    const sel =
+      project.clips.find((c) => c.id === selectedClipId && c.trackType !== 'audio') ||
+      project.clips.find(
+        (c) =>
+          c.trackType === 'video' &&
+          playheadTime >= c.startTime &&
+          playheadTime < c.startTime + c.duration
+      );
+    if (!sel || sel.trackType === 'audio') return;
+    const localTime = getLocalTimeForClip(sel, playheadTime);
+    const res = toggleKeyframeAtTime(sel, localTime);
+    handleUpdateClip(sel.id, { keyframes: res.keyframes });
+    setSelectedClipId(sel.id);
+  }, [project.clips, selectedClipId, playheadTime, handleUpdateClip]);
+
+  const handleDeleteClip = useCallback(
+    (clipId: string) => {
+      commitClipsChange((prev) => prev.filter((c) => c.id !== clipId));
+      if (selectedClipId === clipId) setSelectedClipId(null);
+    },
+    [commitClipsChange, selectedClipId]
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    const sel = project.clips.find((c) => c.id === selectedClipId);
+    if (!sel) return;
+    const clone: TimelineClip = {
+      ...sel,
+      id: `dup-${Date.now()}`,
+      startTime: Number((sel.startTime + sel.duration).toFixed(3)),
+      transitionIn: undefined,
+    };
+    commitClipsChange((prev) => [...prev, clone]);
+    setSelectedClipId(clone.id);
+  }, [project.clips, selectedClipId, commitClipsChange]);
+
+  const handleFreezeFrame = useCallback(() => {
+    const sel = project.clips.find(
+      (c) => c.id === selectedClipId && (c.trackType === 'video' || c.trackType === 'overlay')
+    );
+    if (!sel || !sel.mediaId) return;
+
+    const freezeClip: TimelineClip = {
+      ...sel,
+      id: `freeze-${Date.now()}`,
+      name: `${sel.name} (Freeze)`,
+      startTime: Number((sel.startTime + sel.duration).toFixed(3)),
+      duration: 2.5,
+      animation: 'none',
+      transitionIn: undefined,
+    };
+    commitClipsChange((prev) => [...prev, freezeClip]);
+    setSelectedClipId(freezeClip.id);
+  }, [project.clips, selectedClipId, commitClipsChange]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((p) => !p);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedClipId) {
+          e.preventDefault();
+          handleDeleteClip(selectedClipId);
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicateSelected();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayheadTime((t) => Math.max(0, t - 1 / project.fps));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayheadTime((t) => Math.min(totalDuration, t + 1 / project.fps));
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        handleToggleKeyframeAtPlayhead();
+      } else if (e.key === 'm' || e.key === 'M') {
+        setMasterMuted((m) => {
+          audioEngine.setMasterMuted(!m);
+          return !m;
+        });
+      } else if (e.key === '?') {
+        setShowShortcuts((s) => !s);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleSplitAtPlayhead,
+    handleToggleKeyframeAtPlayhead,
+    handleDeleteClip,
+    handleUndo,
+    handleRedo,
+    handleDuplicateSelected,
+    selectedClipId,
+    project.fps,
+    totalDuration,
+  ]);
+
+  const selectedClip = project.clips.find((c) => c.id === selectedClipId) || null;
+  const activeVisualClip = findTargetVisualClip() || null;
+
+  const memoizedCache = useMemo(() => {
+    void mediaVersion;
+    return mediaCacheRef.current;
+  }, [mediaVersion]);
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden">
+      <TopBar
+        projectName={project.name}
+        onRenameProject={(name) => setProject((p) => ({ ...p, name }))}
+        onNewProject={() => {
+          setIsPlaying(false);
+          setPlayheadTime(0);
+          setHistoryPast([]);
+          setHistoryFuture([]);
+          setSelectedClipId(null);
+          setProject((prev) => ({
+            ...prev,
+            id: `proj-${Date.now()}`,
+            name: 'Untitled Project',
+            clips: [],
+          }));
+        }}
+        onLoadDemo={() => {
+          setIsPlaying(false);
+          setPlayheadTime(0);
+          setHistoryPast([]);
+          setHistoryFuture([]);
+          const starter = createStarterProject();
+          setProject(starter);
+          setSelectedClipId('clip-1');
+        }}
+        onOpenExport={() => {
+          setIsPlaying(false);
+          setShowExport(true);
+        }}
+        onOpenShortcuts={() => setShowShortcuts(true)}
+        aspectRatio={project.aspectRatio}
+        fps={project.fps}
+        lastSavedText={lastSavedText}
+      />
+
+      <main className="flex-1 min-h-0 flex overflow-hidden">
+        <LeftSidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          mediaItems={project.media}
+          onImportFiles={handleImportFiles}
+          onAddMediaClip={handleAddMediaClip}
+          onAddExternalAudioClip={handleAddExternalAudioClip}
+          onAddTextClip={handleAddTextClip}
+          onAddStickerClip={handleAddStickerClip}
+          onApplyFilter={handleApplyFilter}
+          onApplyEffect={handleApplyEffect}
+          onApplyTransition={handleApplyTransition}
+          onApplyEnhancePreset={handleApplyEnhancePreset}
+          onOpenEnhanceStudio={() => {
+            setIsPlaying(false);
+            setShowEnhanceStudio(true);
+          }}
+          onOpenDressStudio={() => {
+            setIsPlaying(false);
+            setShowDressStudio(true);
+          }}
+          onEnableChromaKey={handleEnableChromaKey}
+          activeFilterId={activeVisualClip?.filterPreset}
+          activeEffectId={activeVisualClip?.effect}
+          activeTransitionId={selectedClip?.transitionIn?.type}
+        />
+
+        <VideoPreview
+          clips={project.clips}
+          mediaItems={project.media}
+          mediaCache={memoizedCache}
+          playheadTime={playheadTime}
+          totalDuration={totalDuration}
+          isPlaying={isPlaying}
+          aspectRatio={project.aspectRatio}
+          fps={project.fps}
+          bgColor={project.bgColor}
+          selectedClipId={selectedClipId}
+          masterMuted={masterMuted}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onSeek={(t) => {
+            setIsPlaying(false);
+            setPlayheadTime(Math.max(0, t));
+          }}
+          onSelectClip={setSelectedClipId}
+          onUpdateClip={handleUpdateClip}
+          onChangeAspectRatio={(ar: AspectRatio) =>
+            setProject((p) => ({ ...p, aspectRatio: ar }))
+          }
+          onToggleMasterMute={() =>
+            setMasterMuted((m) => {
+              audioEngine.setMasterMuted(!m);
+              return !m;
+            })
+          }
+        />
+
+        <InspectorPanel
+          selectedClip={selectedClip}
+          playheadTime={playheadTime}
+          aspectRatio={project.aspectRatio}
+          fps={project.fps}
+          bgColor={project.bgColor}
+          onUpdateClip={handleUpdateClip}
+          onDeleteClip={handleDeleteClip}
+          onSeek={(t) => {
+            setIsPlaying(false);
+            setPlayheadTime(Math.max(0, t));
+          }}
+          onChangeAspectRatio={(ar: AspectRatio) =>
+            setProject((p) => ({ ...p, aspectRatio: ar }))
+          }
+          onChangeFps={(fps) => setProject((p) => ({ ...p, fps }))}
+          onChangeBgColor={(bgColor) => setProject((p) => ({ ...p, bgColor }))}
+          onOpenEnhanceStudio={() => {
+            setIsPlaying(false);
+            setShowEnhanceStudio(true);
+          }}
+          onOpenDressStudio={() => {
+            setIsPlaying(false);
+            setShowDressStudio(true);
+          }}
+        />
+      </main>
+
+      <Timeline
+        clips={project.clips}
+        mediaItems={project.media}
+        playheadTime={playheadTime}
+        totalDuration={totalDuration}
+        selectedClipId={selectedClipId}
+        canUndo={historyPast.length > 0}
+        canRedo={historyFuture.length > 0}
+        snapEnabled={snapEnabled}
+        pixelsPerSecond={pixelsPerSecond}
+        onSeek={(t) => {
+          setIsPlaying(false);
+          setPlayheadTime(Math.max(0, t));
+        }}
+        onSelectClip={setSelectedClipId}
+        onUpdateClip={handleUpdateClip}
+        onSplitAtPlayhead={handleSplitAtPlayhead}
+        onDeleteSelected={() => selectedClipId && handleDeleteClip(selectedClipId)}
+        onDuplicateSelected={handleDuplicateSelected}
+        onFreezeFrame={handleFreezeFrame}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleSnap={() => setSnapEnabled((s) => !s)}
+        onChangeZoom={setPixelsPerSecond}
+        onFitZoom={() => {
+          const dur = Math.max(8, totalDuration);
+          setPixelsPerSecond(Math.max(20, Math.min(120, Math.round(780 / dur))));
+        }}
+        onDropMediaToTrack={handleDropMediaToTrack}
+        onOpenTransitionForClip={(clipId) => {
+          setSelectedClipId(clipId);
+          setActiveTab('transitions');
+        }}
+        onToggleKeyframe={handleToggleKeyframeAtPlayhead}
+      />
+
+      <EnhanceStudioModal
+        isOpen={showEnhanceStudio}
+        onClose={() => setShowEnhanceStudio(false)}
+        targetClip={activeVisualClip}
+        mediaItems={project.media}
+        mediaCache={memoizedCache}
+        onApplyToClip={(clipId, adj) =>
+          handleUpdateClip(clipId, { adjustments: adj })
+        }
+        onImportAndAddImage={handleImportAndAddToMain}
+      />
+
+      <DressStudioModal
+        isOpen={showDressStudio}
+        onClose={() => setShowDressStudio(false)}
+        targetClip={activeVisualClip}
+        mediaItems={project.media}
+        mediaCache={memoizedCache}
+        onApplyDressToClip={(clipId, config: DressSwapConfig) =>
+          handleUpdateClip(clipId, { dressSwap: config })
+        }
+        onAddOutfitOverlay={handleAddOutfitOverlay}
+        onImportFile={handleImportAndAddToMain}
+      />
+
+      <ExportModal
+        isOpen={showExport}
+        onClose={() => setShowExport(false)}
+        projectName={project.name}
+        aspectRatio={project.aspectRatio}
+        defaultFps={project.fps}
+        bgColor={project.bgColor}
+        clips={project.clips}
+        mediaItems={project.media}
+        mediaCache={memoizedCache}
+        totalDuration={totalDuration}
+      />
+
+      <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
+    </div>
+  );
+}

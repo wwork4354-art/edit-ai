@@ -1,0 +1,668 @@
+import React, { useRef, useState } from 'react';
+import {
+  AudioLines,
+  Copy,
+  Diamond,
+  Film,
+  Layers,
+  Magnet,
+  Maximize,
+  Redo2,
+  Scissors,
+  Snowflake,
+  Sparkles,
+  Sticker,
+  Trash2,
+  Type,
+  Undo2,
+  Volume2,
+  VolumeX,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { MediaItem, TimelineClip, TrackType } from '../types/editor';
+import { formatTimecode } from '../utils/canvasRenderer';
+import { findKeyframeNearTime, getLocalTimeForClip } from '../utils/keyframes';
+
+interface TimelineProps {
+  clips: TimelineClip[];
+  mediaItems: MediaItem[];
+  playheadTime: number;
+  totalDuration: number;
+  selectedClipId: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  snapEnabled: boolean;
+  pixelsPerSecond: number;
+  onSeek: (time: number) => void;
+  onSelectClip: (clipId: string | null) => void;
+  onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
+  onSplitAtPlayhead: () => void;
+  onDeleteSelected: () => void;
+  onDuplicateSelected: () => void;
+  onFreezeFrame: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onToggleSnap: () => void;
+  onChangeZoom: (pxPerSec: number) => void;
+  onFitZoom: () => void;
+  onDropMediaToTrack: (mediaId: string, trackType: TrackType, startTime: number) => void;
+  onOpenTransitionForClip: (clipId: string) => void;
+  onToggleKeyframe: () => void;
+}
+
+const TRACK_CONFIG: {
+  type: TrackType;
+  label: string;
+  height: number;
+  Icon: React.FC<{ className?: string }>;
+  clipBg: string;
+  clipBorder: string;
+  accentText: string;
+}[] = [
+  {
+    type: 'text',
+    label: 'Text',
+    height: 38,
+    Icon: Type,
+    clipBg: 'bg-[#3D2E14]/90',
+    clipBorder: 'border-amber-500/60',
+    accentText: 'text-amber-300',
+  },
+  {
+    type: 'sticker',
+    label: 'Stickers',
+    height: 36,
+    Icon: Sticker,
+    clipBg: 'bg-[#3B192B]/90',
+    clipBorder: 'border-pink-500/60',
+    accentText: 'text-pink-300',
+  },
+  {
+    type: 'overlay',
+    label: 'Overlay',
+    height: 44,
+    Icon: Layers,
+    clipBg: 'bg-[#252A4A]/90',
+    clipBorder: 'border-indigo-400/60',
+    accentText: 'text-indigo-200',
+  },
+  {
+    type: 'video',
+    label: 'Main Track',
+    height: 58,
+    Icon: Film,
+    clipBg: 'bg-[#17363B]',
+    clipBorder: 'border-[#00E5D4]/60',
+    accentText: 'text-[#E6FFFC]',
+  },
+  {
+    type: 'audio',
+    label: 'Audio',
+    height: 46,
+    Icon: AudioLines,
+    clipBg: 'bg-[#133328]/95',
+    clipBorder: 'border-emerald-500/60',
+    accentText: 'text-emerald-200',
+  },
+];
+
+export const Timeline: React.FC<TimelineProps> = ({
+  clips,
+  mediaItems,
+  playheadTime,
+  totalDuration,
+  selectedClipId,
+  canUndo,
+  canRedo,
+  snapEnabled,
+  pixelsPerSecond,
+  onSeek,
+  onSelectClip,
+  onUpdateClip,
+  onSplitAtPlayhead,
+  onDeleteSelected,
+  onDuplicateSelected,
+  onFreezeFrame,
+  onUndo,
+  onRedo,
+  onToggleSnap,
+  onChangeZoom,
+  onFitZoom,
+  onDropMediaToTrack,
+  onOpenTransitionForClip,
+  onToggleKeyframe,
+}) => {
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const [mutedTracks, setMutedTracks] = useState<Record<string, boolean>>({});
+
+  const dragStateRef = useRef<{
+    mode: 'move' | 'trimLeft' | 'trimRight' | 'scrub';
+    clipId?: string;
+    startClientX: number;
+    origStart: number;
+    origDuration: number;
+    origTrimStart: number;
+    sourceDuration: number;
+  } | null>(null);
+
+  const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+  const canKeyframeSelected = Boolean(selectedClip && selectedClip.trackType !== 'audio');
+  const activeKeyframeAtPlayhead =
+    selectedClip && canKeyframeSelected
+      ? findKeyframeNearTime(selectedClip, getLocalTimeForClip(selectedClip, playheadTime))
+      : undefined;
+  const timelineDuration = Math.max(totalDuration + 10, 30);
+  const timelineWidth = Math.ceil(timelineDuration * pixelsPerSecond);
+
+  // Ruler tick spacing
+  const tickStep =
+    pixelsPerSecond >= 80 ? 1 : pixelsPerSecond >= 40 ? 2 : pixelsPerSecond >= 20 ? 5 : 10;
+  const ticks: number[] = [];
+  for (let t = 0; t <= timelineDuration; t += tickStep) {
+    ticks.push(t);
+  }
+
+  const snapTimeValue = (rawTime: number, ignoreClipId?: string): number => {
+    if (!snapEnabled) return Math.max(0, rawTime);
+    const snapThresholdSec = 8 / pixelsPerSecond;
+    const candidates = [0, playheadTime];
+    for (const c of clips) {
+      if (c.id === ignoreClipId) continue;
+      candidates.push(c.startTime, c.startTime + c.duration);
+    }
+    let best = rawTime;
+    let bestDist = snapThresholdSec;
+    for (const cand of candidates) {
+      const dist = Math.abs(rawTime - cand);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = cand;
+      }
+    }
+    return Math.max(0, Number(best.toFixed(3)));
+  };
+
+  const clientXToTime = (clientX: number): number => {
+    const el = scrollAreaRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left + el.scrollLeft;
+    return Math.max(0, x / pixelsPerSecond);
+  };
+
+  const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const t = clientXToTime(e.clientX);
+    onSeek(Number(t.toFixed(3)));
+    dragStateRef.current = {
+      mode: 'scrub',
+      startClientX: e.clientX,
+      origStart: 0,
+      origDuration: 0,
+      origTrimStart: 0,
+      sourceDuration: 0,
+    };
+  };
+
+  const handleClipPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    clip: TimelineClip,
+    mode: 'move' | 'trimLeft' | 'trimRight'
+  ) => {
+    e.stopPropagation();
+    onSelectClip(clip.id);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      mode,
+      clipId: clip.id,
+      startClientX: e.clientX,
+      origStart: clip.startTime,
+      origDuration: clip.duration,
+      origTrimStart: clip.trimStart,
+      sourceDuration: clip.sourceDuration,
+    };
+  };
+
+  const handlePointerMoveGlobal = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragStateRef.current;
+    if (!d) return;
+
+    if (d.mode === 'scrub') {
+      const t = clientXToTime(e.clientX);
+      onSeek(Number(t.toFixed(3)));
+      return;
+    }
+
+    if (!d.clipId) return;
+    const deltaSec = (e.clientX - d.startClientX) / pixelsPerSecond;
+
+    if (d.mode === 'move') {
+      const rawStart = Math.max(0, d.origStart + deltaSec);
+      const snappedStart = snapTimeValue(rawStart, d.clipId);
+      onUpdateClip(d.clipId, { startTime: snappedStart }, false);
+    } else if (d.mode === 'trimLeft') {
+      const maxDelta = d.origDuration - 0.25;
+      const minDelta = -Math.min(d.origStart, d.origTrimStart);
+      const clampedDelta = Math.max(minDelta, Math.min(maxDelta, deltaSec));
+      const newStart = Number((d.origStart + clampedDelta).toFixed(3));
+      const newDuration = Number((d.origDuration - clampedDelta).toFixed(3));
+      const newTrim = Number((d.origTrimStart + clampedDelta).toFixed(3));
+      onUpdateClip(
+        d.clipId,
+        { startTime: newStart, duration: newDuration, trimStart: Math.max(0, newTrim) },
+        false
+      );
+    } else if (d.mode === 'trimRight') {
+      const maxDur = Math.max(0.5, d.sourceDuration - d.origTrimStart);
+      const rawEnd = Math.max(d.origStart + 0.25, Math.min(d.origStart + maxDur, d.origStart + d.origDuration + deltaSec));
+      const snappedEnd = snapTimeValue(rawEnd, d.clipId);
+      const newDur = Math.max(0.25, Number((snappedEnd - d.origStart).toFixed(3)));
+      onUpdateClip(d.clipId, { duration: newDur }, false);
+    }
+  };
+
+  const handlePointerUpGlobal = () => {
+    dragStateRef.current = null;
+  };
+
+  return (
+    <section
+      onPointerMove={handlePointerMoveGlobal}
+      onPointerUp={handlePointerUpGlobal}
+      className="h-[278px] shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
+    >
+      {/* Timeline Action Toolbar */}
+      <div className="h-10 px-3 border-b border-[#25252D] bg-[#18181D] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Undo (Ctrl+Z)"
+            className="p-1.5 rounded text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Redo (Ctrl+Y)"
+            className="p-1.5 rounded text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="w-px h-4 bg-[#2D2D37] mx-1.5" />
+
+          <button
+            onClick={onSplitAtPlayhead}
+            title="Split clip at playhead (S)"
+            className="px-2.5 py-1 rounded text-xs font-medium text-[#E2E4E9] hover:text-white hover:bg-[#26262F] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Scissors className="w-3.5 h-3.5 text-[#00E5D4]" />
+            <span>Split</span>
+          </button>
+
+          <button
+            onClick={onDuplicateSelected}
+            disabled={!selectedClip}
+            title="Duplicate selected clip (Ctrl+D)"
+            className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Duplicate</span>
+          </button>
+
+          <button
+            onClick={onFreezeFrame}
+            disabled={!selectedClip || (selectedClip.trackType !== 'video' && selectedClip.trackType !== 'overlay')}
+            title="Insert Freeze Frame"
+            className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Snowflake className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Freeze</span>
+          </button>
+
+          <button
+            onClick={onToggleKeyframe}
+            disabled={!canKeyframeSelected}
+            title="Add / Remove Keyframe at Playhead (K)"
+            className={`px-2 py-1 rounded text-xs font-medium inline-flex items-center gap-1 transition-colors disabled:opacity-30 disabled:pointer-events-none cursor-pointer whitespace-nowrap ${
+              activeKeyframeAtPlayhead
+                ? 'bg-[#00E5D4]/20 text-[#00E5D4]'
+                : 'text-[#B8BCC8] hover:text-white hover:bg-[#26262F]'
+            }`}
+          >
+            <Diamond
+              className={`w-3.5 h-3.5 ${
+                activeKeyframeAtPlayhead ? 'fill-[#00E5D4] text-[#00E5D4]' : 'text-amber-400'
+              }`}
+            />
+            <span className="hidden lg:inline">Keyframe</span>
+          </button>
+
+          <button
+            onClick={onDeleteSelected}
+            disabled={!selectedClip}
+            title="Delete selected clip (Del)"
+            className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-rose-400 hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Delete</span>
+          </button>
+        </div>
+
+        {/* Right Timeline Controls */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onToggleSnap}
+            title="Toggle Magnetic Snapping"
+            className={`px-2 py-1 rounded text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              snapEnabled
+                ? 'bg-[#00E5D4]/15 text-[#00E5D4]'
+                : 'text-[#8F94A3] hover:text-white hover:bg-[#26262F]'
+            }`}
+          >
+            <Magnet className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Snap</span>
+          </button>
+
+          <div className="w-px h-4 bg-[#2D2D37]" />
+
+          <button
+            onClick={() => onChangeZoom(Math.max(15, pixelsPerSecond - 15))}
+            title="Zoom Out"
+            className="p-1 rounded text-[#9CA1B0] hover:text-white hover:bg-[#26262F] cursor-pointer"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+
+          <input
+            type="range"
+            min={15}
+            max={140}
+            value={pixelsPerSecond}
+            onChange={(e) => onChangeZoom(Number(e.target.value))}
+            aria-label="Timeline Zoom"
+            className="w-20 sm:w-24 studio-slider"
+          />
+
+          <button
+            onClick={() => onChangeZoom(Math.min(140, pixelsPerSecond + 15))}
+            title="Zoom In"
+            className="p-1 rounded text-[#9CA1B0] hover:text-white hover:bg-[#26262F] cursor-pointer"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={onFitZoom}
+            title="Fit Timeline"
+            className="p-1 rounded text-[#9CA1B0] hover:text-white hover:bg-[#26262F] cursor-pointer"
+          >
+            <Maximize className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main Timeline Grid: Track Headers (Left) + Scrollable Tracks (Right) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Track Headers */}
+        <div className="w-32 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col">
+          {/* Ruler corner */}
+          <div className="h-7 border-b border-[#25252D] px-2.5 flex items-center text-[10px] font-mono tabular-nums text-[#7E8291]">
+            {formatTimecode(playheadTime)}
+          </div>
+
+          {/* Track Labels */}
+          <div className="flex-1 overflow-hidden">
+            {TRACK_CONFIG.map(({ type, label, height, Icon }) => {
+              const isMuted = !!mutedTracks[type];
+              return (
+                <div
+                  key={type}
+                  style={{ height }}
+                  className="px-2.5 border-b border-[#212128] flex items-center justify-between text-[11px] text-[#9CA1B0]"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Icon className="w-3.5 h-3.5 shrink-0 text-[#7E8291]" />
+                    <span className="truncate font-medium">{label}</span>
+                  </div>
+                  {type === 'audio' && (
+                    <button
+                      onClick={() =>
+                        setMutedTracks((prev) => ({ ...prev, [type]: !prev[type] }))
+                      }
+                      title="Mute Audio Track Preview"
+                      className="p-1 rounded hover:bg-[#262630] text-[#858A99] hover:text-white cursor-pointer"
+                    >
+                      {isMuted ? <VolumeX className="w-3 h-3 text-rose-400" /> : <Volume2 className="w-3 h-3" />}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable Ruler + Tracks */}
+        <div
+          ref={scrollAreaRef}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectClip(null);
+            }
+          }}
+          className="flex-1 overflow-x-auto overflow-y-hidden relative bg-[#121216]"
+        >
+          <div style={{ width: timelineWidth }} className="relative h-full flex flex-col">
+            {/* Time Ruler */}
+            <div
+              onPointerDown={handleRulerPointerDown}
+              className="h-7 border-b border-[#25252D] bg-[#16161B] relative cursor-pointer shrink-0"
+            >
+              {ticks.map((t) => (
+                <div
+                  key={t}
+                  style={{ left: t * pixelsPerSecond }}
+                  className="absolute top-0 bottom-0 flex flex-col justify-end pointer-events-none"
+                >
+                  <span className="text-[10px] font-mono tabular-nums text-[#7E8291] pl-1 leading-none mb-1">
+                    {formatTimecode(t).slice(0, 5)}
+                  </span>
+                  <div className="w-px h-2 bg-[#3A3A46]" />
+                </div>
+              ))}
+            </div>
+
+            {/* Track Lanes */}
+            <div className="flex-1 relative">
+              {TRACK_CONFIG.map(({ type, height, clipBg, clipBorder, accentText }) => {
+                const trackClips = clips
+                  .filter((c) => c.trackType === type)
+                  .sort((a, b) => a.startTime - b.startTime);
+
+                return (
+                  <div
+                    key={type}
+                    style={{ height }}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const mediaId = e.dataTransfer.getData('application/clipcut-media');
+                      if (mediaId) {
+                        const dropTime = clientXToTime(e.clientX);
+                        onDropMediaToTrack(mediaId, type, Number(dropTime.toFixed(2)));
+                      }
+                    }}
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget) onSelectClip(null);
+                    }}
+                    className="relative border-b border-[#202027] hover:bg-[#18181E]/50 transition-colors"
+                  >
+                    {trackClips.map((clip, idx) => {
+                      const left = clip.startTime * pixelsPerSecond;
+                      const width = Math.max(20, clip.duration * pixelsPerSecond);
+                      const isSelected = clip.id === selectedClipId;
+                      const media = clip.mediaId
+                        ? mediaItems.find((m) => m.id === clip.mediaId)
+                        : undefined;
+                      const prevClip = idx > 0 ? trackClips[idx - 1] : null;
+                      const isAdjacentToPrev =
+                        type === 'video' &&
+                        prevClip &&
+                        Math.abs(prevClip.startTime + prevClip.duration - clip.startTime) < 0.25;
+
+                      return (
+                        <React.Fragment key={clip.id}>
+                          <div
+                            onPointerDown={(e) => handleClipPointerDown(e, clip, 'move')}
+                            style={{ left, width, top: 3, bottom: 3 }}
+                            className={`absolute rounded-md overflow-hidden border transition-shadow cursor-grab active:cursor-grabbing ${clipBg} ${
+                              isSelected
+                                ? 'border-[#00E5D4] ring-1 ring-[#00E5D4] z-10'
+                                : `${clipBorder} hover:brightness-110`
+                            }`}
+                          >
+                            {/* Visual Thumbnail strip for Video / Overlay */}
+                            {(type === 'video' || type === 'overlay') && media?.thumbnailUrl && (
+                              <div
+                                style={{
+                                  backgroundImage: `url(${media.thumbnailUrl})`,
+                                  backgroundSize: 'auto 100%',
+                                  backgroundRepeat: 'repeat-x',
+                                }}
+                                className="absolute inset-0 opacity-35 pointer-events-none"
+                              />
+                            )}
+
+                            {/* Audio Waveform bars */}
+                            {type === 'audio' && (
+                              <div className="absolute inset-x-1 bottom-1 top-4 flex items-end gap-[2px] opacity-60 pointer-events-none overflow-hidden">
+                                {(media?.waveform || Array.from({ length: 32 }, () => 0.45)).map(
+                                  (val, i) => (
+                                    <div
+                                      key={i}
+                                      style={{ height: `${Math.max(15, val * 100)}%` }}
+                                      className="flex-1 min-w-[2px] bg-emerald-400 rounded-t-[1px]"
+                                    />
+                                  )
+                                )}
+                              </div>
+                            )}
+
+                            {/* Clip Label */}
+                            <div className="relative z-10 px-2 py-0.5 flex items-center justify-between gap-1 pointer-events-none">
+                              <span className={`text-[11px] font-medium truncate ${accentText}`}>
+                                {clip.name}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {clip.keyframes && clip.keyframes.length > 0 && (
+                                  <span className="text-[9px] font-mono tabular-nums px-1 rounded bg-amber-500/25 text-amber-200">
+                                    ◆ {clip.keyframes.length}
+                                  </span>
+                                )}
+                                {clip.speed !== 1 && (
+                                  <span className="text-[9px] font-mono tabular-nums px-1 rounded bg-black/45 text-white">
+                                    {clip.speed}x
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Keyframe Diamond Markers */}
+                            {clip.keyframes && clip.keyframes.length > 0 && (
+                              <div className="absolute inset-x-2 bottom-1 h-3 pointer-events-none z-20">
+                                {clip.keyframes.map((kf) => {
+                                  const frac = Math.max(0, Math.min(1, kf.time / Math.max(0.05, clip.duration)));
+                                  const absTime = clip.startTime + kf.time;
+                                  const isActiveKf = Math.abs(playheadTime - absTime) <= 0.08 && isSelected;
+                                  return (
+                                    <button
+                                      key={kf.id}
+                                      type="button"
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onSelectClip(clip.id);
+                                        onSeek(Number(absTime.toFixed(3)));
+                                      }}
+                                      onDoubleClick={(e) => {
+                                        e.stopPropagation();
+                                        onUpdateClip(clip.id, {
+                                          keyframes: (clip.keyframes || []).filter((item) => item.id !== kf.id),
+                                        });
+                                      }}
+                                      title={`Keyframe @ ${kf.time.toFixed(2)}s (Click to jump, Double-click to remove)`}
+                                      style={{ left: `${frac * 100}%` }}
+                                      className={`pointer-events-auto absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 border transition-transform hover:scale-125 cursor-pointer ${
+                                        isActiveKf
+                                          ? 'bg-[#00E5D4] border-white shadow-[0_0_6px_#00E5D4]'
+                                          : 'bg-amber-400 border-[#121216]'
+                                      }`}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Left & Right Trim Handles */}
+                            <div
+                              onPointerDown={(e) => handleClipPointerDown(e, clip, 'trimLeft')}
+                              title="Drag to trim start"
+                              className={`absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize z-20 flex items-center justify-center ${
+                                isSelected ? 'bg-[#00E5D4]' : 'bg-white/0 hover:bg-white/30'
+                              }`}
+                            >
+                              {isSelected && <span className="w-0.5 h-3 bg-[#0A1114] rounded-full" />}
+                            </div>
+                            <div
+                              onPointerDown={(e) => handleClipPointerDown(e, clip, 'trimRight')}
+                              title="Drag to trim end"
+                              className={`absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize z-20 flex items-center justify-center ${
+                                isSelected ? 'bg-[#00E5D4]' : 'bg-white/0 hover:bg-white/30'
+                              }`}
+                            >
+                              {isSelected && <span className="w-0.5 h-3 bg-[#0A1114] rounded-full" />}
+                            </div>
+                          </div>
+
+                          {/* Transition Badge between adjacent Main Video clips */}
+                          {isAdjacentToPrev && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenTransitionForClip(clip.id);
+                              }}
+                              title="Edit Transition"
+                              style={{ left: left - 10, top: height / 2 - 10 }}
+                              className={`absolute w-5 h-5 rounded-sm rotate-45 z-20 flex items-center justify-center border transition-transform hover:scale-110 cursor-pointer ${
+                                clip.transitionIn && clip.transitionIn.type !== 'none'
+                                  ? 'bg-[#00E5D4] border-white text-[#0A1114]'
+                                  : 'bg-[#25252E] border-[#4A4A58] text-[#B8BCC8] hover:border-[#00E5D4]'
+                              }`}
+                            >
+                              <Sparkles className="w-2.5 h-2.5 -rotate-45" />
+                            </button>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Playhead Needle */}
+            <div
+              style={{ left: playheadTime * pixelsPerSecond }}
+              className="absolute top-0 bottom-0 w-px bg-[#00E5D4] z-30 pointer-events-none"
+            >
+              <div className="w-3 h-3 -ml-[5.5px] bg-[#00E5D4] rotate-45 rounded-[1px] shadow-md" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
