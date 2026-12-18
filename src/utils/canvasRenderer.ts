@@ -250,9 +250,15 @@ function drawMediaFit(
     ctx.restore();
   }
 
-  // Decide source bitmap: either raw source or processed offscreen buffer (Enhance/Chroma/Dress)
+  // Decide source bitmap: either raw source or processed offscreen buffer (Enhance/Cutout/Brush/Dress)
   let finalDrawable: CanvasImageSource = source;
-  const usePixelPipe = needsPixelPipeline(clip.adjustments, clip.chromaKey, clip.dressSwap);
+  const usePixelPipe = needsPixelPipeline(
+    clip.adjustments,
+    clip.chromaKey,
+    clip.dressSwap,
+    clip.bgRemover,
+    clip.objectRemover
+  );
   if (usePixelPipe) {
     // Work at capped processing resolution for smooth 30-60fps scrubbing
     const maxProc = 640;
@@ -264,7 +270,16 @@ function drawMediaFit(
     if (octx) {
       octx.clearRect(0, 0, pw, ph);
       octx.drawImage(source, 0, 0, pw, ph);
-      processPixelPipeline(octx, pw, ph, clip.adjustments, clip.chromaKey, clip.dressSwap);
+      processPixelPipeline(
+        octx,
+        pw,
+        ph,
+        clip.adjustments,
+        clip.chromaKey,
+        clip.dressSwap,
+        clip.bgRemover,
+        clip.objectRemover
+      );
       finalDrawable = off;
     }
   }

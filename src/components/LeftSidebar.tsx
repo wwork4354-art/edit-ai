@@ -1,13 +1,19 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   AudioLines,
   Blend,
+  Captions,
+  Check,
+  Clapperboard,
+  Eraser,
   Film,
   FolderPlus,
   Globe,
   Image as ImageIcon,
   Layers,
   Loader2,
+  Mic2,
   Music,
   Palette,
   Play,
@@ -20,6 +26,7 @@ import {
   Sticker,
   Type,
   Upload,
+  UserX,
   Wand2,
   X,
 } from 'lucide-react';
@@ -32,14 +39,24 @@ import {
   TRANSITION_PRESETS,
 } from '../data/presets';
 import {
+  CAPTION_SCRIPT_PRESETS,
+  CAPTION_STYLE_PRESETS,
+  VIDEO_TEMPLATES,
+  VideoTemplate,
+} from '../data/templates';
+import {
+  BgRemoverSettings,
+  ChromaKeySettings,
   ColorAdjustments,
   FilterPresetId,
   MediaItem,
   SidebarTab,
   StickerData,
   TextData,
+  TimelineClip,
   TransitionType,
   VideoEffectId,
+  VoiceEffectId,
 } from '../types/editor';
 import { audioEngine } from '../utils/audioSynth';
 
@@ -47,6 +64,8 @@ interface LeftSidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
   mediaItems: MediaItem[];
+  activeVisualClip: TimelineClip | null;
+  activeAudioClip: TimelineClip | null;
   onImportFiles: (files: FileList) => void;
   onAddMediaClip: (media: MediaItem, track: 'video' | 'overlay' | 'audio') => void;
   onAddExternalAudioClip: (media: MediaItem) => void;
@@ -58,7 +77,19 @@ interface LeftSidebarProps {
   onApplyEnhancePreset: (adj: Partial<ColorAdjustments>) => void;
   onOpenEnhanceStudio: () => void;
   onOpenDressStudio: () => void;
+  onOpenMagicBrush: () => void;
+  onUpdateBgRemover: (patch: Partial<BgRemoverSettings>) => void;
+  onUpdateChromaKey: (patch: Partial<ChromaKeySettings>) => void;
   onEnableChromaKey: (color: string) => void;
+  onUseTemplate: (tpl: VideoTemplate) => void;
+  onAutoBeatSync: () => { cutsCount: number; songName: string } | null;
+  onGenerateCaptions: (
+    lang: 'english' | 'roman-urdu',
+    styleId: string,
+    customLines?: string[]
+  ) => number;
+  onSmartColorMatch: (applyAll: boolean) => number;
+  onApplyVoiceEffect: (effect: VoiceEffectId) => void;
   activeFilterId?: FilterPresetId;
   activeEffectId?: VideoEffectId;
   activeTransitionId?: TransitionType;
@@ -66,13 +97,15 @@ interface LeftSidebarProps {
 
 const RAIL_TABS: { id: SidebarTab; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { id: 'media', label: 'Media', Icon: Film },
+  { id: 'templates', label: 'Templates', Icon: Clapperboard },
+  { id: 'aitools', label: 'AI Tools', Icon: Sparkles },
   { id: 'audio', label: 'Audio', Icon: AudioLines },
   { id: 'text', label: 'Text', Icon: Type },
   { id: 'stickers', label: 'Stickers', Icon: Sticker },
-  { id: 'effects', label: 'Effects', Icon: Sparkles },
+  { id: 'effects', label: 'Effects', Icon: Wand2 },
   { id: 'transitions', label: 'Trans.', Icon: Blend },
   { id: 'filters', label: 'Filters', Icon: Palette },
-  { id: 'enhance', label: 'Enhance', Icon: Wand2 },
+  { id: 'enhance', label: 'Enhance', Icon: Activity },
   { id: 'dress', label: 'Dress', Icon: Shirt },
   { id: 'cutout', label: 'Cutout', Icon: ScissorsLineDashed },
 ];
@@ -83,6 +116,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   activeTab,
   onSelectTab,
   mediaItems,
+  activeVisualClip,
+  activeAudioClip,
   onImportFiles,
   onAddMediaClip,
   onAddExternalAudioClip,
@@ -94,7 +129,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onApplyEnhancePreset,
   onOpenEnhanceStudio,
   onOpenDressStudio,
+  onOpenMagicBrush,
+  onUpdateBgRemover,
+  onUpdateChromaKey,
   onEnableChromaKey,
+  onUseTemplate,
+  onAutoBeatSync,
+  onGenerateCaptions,
+  onSmartColorMatch,
+  onApplyVoiceEffect,
   activeFilterId = 'none',
   activeEffectId = 'none',
   activeTransitionId = 'none',
@@ -108,6 +151,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  // Templates tab local state
+  const [templateQuery, setTemplateQuery] = useState('');
+  const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(null);
+
+  // AI Tools tab local state
+  const [captionLang, setCaptionLang] = useState<'english' | 'roman-urdu'>('english');
+  const [captionStyleId, setCaptionStyleId] = useState<string>('karaoke-cyan');
+  const [customCaptionInput, setCustomCaptionInput] = useState<string>('');
+  const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+
+  const flashStatus = (msg: string) => {
+    setAiStatusMsg(msg);
+    setTimeout(() => {
+      setAiStatusMsg((curr) => (curr === msg ? null : curr));
+    }, 3200);
+  };
 
   const visualMedia = mediaItems.filter((m) => m.type === 'video' || m.type === 'image');
   const filteredVisual = visualMedia.filter((m) => {
@@ -129,6 +189,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       .join(' ')
       .toLowerCase();
     return hay.includes(q);
+  });
+
+  const filteredTemplates = VIDEO_TEMPLATES.filter((t) => {
+    const tq = templateQuery.trim().toLowerCase();
+    if (!tq) return true;
+    return (
+      t.name.toLowerCase().includes(tq) ||
+      t.category.toLowerCase().includes(tq) ||
+      t.description.toLowerCase().includes(tq)
+    );
   });
 
   const handleSearchOnlineSongs = async (overrideTerm?: string) => {
@@ -187,12 +257,41 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     }
   };
 
+  const togglePreviewTemplate = (tpl: VideoTemplate) => {
+    if (previewTemplateId === tpl.id) {
+      audioEngine.stopAll();
+      setPreviewTemplateId(null);
+    } else {
+      setPreviewTemplateId(tpl.id);
+      const song = audioMedia.find((a) => a.id === tpl.audioId);
+      if (song) {
+        audioEngine.previewSoundOnce(song);
+        setPreviewingAudioId(song.id);
+      }
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDraggingOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onImportFiles(e.dataTransfer.files);
     }
+  };
+
+  const chroma = activeVisualClip?.chromaKey || {
+    enabled: false,
+    color: '#00FF00',
+    similarity: 35,
+    feather: 15,
+  };
+
+  const bgRem = activeVisualClip?.bgRemover || {
+    enabled: false,
+    sensitivity: 46,
+    feather: 22,
+    replaceMode: 'transparent' as const,
+    replaceColor: '#09090B',
   };
 
   return (
@@ -219,10 +318,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </nav>
 
       {/* Resource Browser Drawer */}
-      <div className="w-[280px] flex flex-col h-full bg-[#1A1A1F] overflow-hidden">
+      <div className="w-[288px] flex flex-col h-full bg-[#1A1A1F] overflow-hidden">
         <div className="h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
           <h2 className="text-xs font-semibold text-white tracking-wide">
-            {activeTab === 'audio' ? 'Music & Songs' : RAIL_TABS.find((t) => t.id === activeTab)?.label}
+            {activeTab === 'audio'
+              ? 'Music & Songs'
+              : activeTab === 'aitools'
+                ? 'AI Magic Studio (Offline)'
+                : activeTab === 'templates'
+                  ? 'Viral Templates'
+                  : RAIL_TABS.find((t) => t.id === activeTab)?.label}
           </h2>
           {(activeTab === 'media' || activeTab === 'audio') && (
             <button
@@ -368,10 +473,310 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </>
           )}
 
+          {/* TEMPLATES TAB */}
+          {activeTab === 'templates' && (
+            <div className="space-y-3">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#7E8291] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  value={templateQuery}
+                  onChange={(e) => setTemplateQuery(e.target.value)}
+                  placeholder="Search reels, wedding, gaming..."
+                  className="w-full bg-[#131317] border border-[#2F2F3A] focus:border-[#00E5D4] rounded-md pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-[#6E7382] outline-none"
+                />
+                {templateQuery && (
+                  <button
+                    onClick={() => setTemplateQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7E8291] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-[#858A99]">
+                10 one-click templates with beat-synced transitions, filters, and animated titles. Works 100% offline.
+              </p>
+
+              <div className="space-y-2.5">
+                {filteredTemplates.map((tpl) => {
+                  const isPrev = previewTemplateId === tpl.id;
+                  const fpCss = FILTER_PRESETS.find((f) => f.id === tpl.filter)?.cssPreview || 'none';
+                  return (
+                    <div
+                      key={tpl.id}
+                      className={`rounded-lg overflow-hidden border transition-colors ${
+                        isPrev
+                          ? 'bg-[#222632] border-[#00E5D4]'
+                          : 'bg-[#212129] border-[#2F2F3A] hover:border-[#00E5D4]/60'
+                      }`}
+                    >
+                      <div className="relative aspect-video bg-[#111116] overflow-hidden">
+                        <img
+                          src={tpl.previewImageUrl}
+                          alt={tpl.name}
+                          style={{
+                            filter: fpCss,
+                            transform: isPrev ? 'scale(1.08)' : 'scale(1)',
+                            transition: 'transform 2.4s ease-out',
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent flex flex-col justify-between p-2.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-[#00E5D4]">
+                              {tpl.category}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white">
+                              {tpl.aspectRatio} · {tpl.duration}s
+                            </span>
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-extrabold tracking-wide text-white drop-shadow">
+                              {tpl.headline}
+                            </div>
+                            <div className="text-[9px] text-[#E2E4E9]/85">
+                              {tpl.clipCount} clips · {tpl.bpm} BPM
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-white">{tpl.name}</div>
+                          <p className="text-[10px] text-[#8F94A3] leading-snug mt-0.5">
+                            {tpl.description}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => togglePreviewTemplate(tpl)}
+                            className={`px-2.5 py-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                              isPrev
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-[#2B2B36] hover:bg-[#353543] text-[#E2E4E9]'
+                            }`}
+                          >
+                            {isPrev ? (
+                              <>
+                                <Square className="w-3 h-3 fill-current" />
+                                Stop
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3 h-3" />
+                                Preview
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => {
+                              audioEngine.stopAll();
+                              setPreviewTemplateId(null);
+                              onUseTemplate(tpl);
+                            }}
+                            className="flex-1 py-1.5 px-2.5 rounded bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            Use Template
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* AI TOOLS TAB (100% OFFLINE) */}
+          {activeTab === 'aitools' && (
+            <div className="space-y-3">
+              {aiStatusMsg && (
+                <div className="p-2.5 rounded-lg bg-[#00E5D4]/15 border border-[#00E5D4]/50 text-[#00E5D4] text-[11px] font-semibold">
+                  {aiStatusMsg}
+                </div>
+              )}
+
+              {/* 1. AI Auto-Beat Sync */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Activity className="w-4 h-4 text-[#00E5D4]" />
+                  AI Auto-Beat Sync
+                </div>
+                <p className="text-[11px] text-[#9CA1B0] leading-snug">
+                  Analyzes waveform beat peaks of your audio track and cuts/syncs Main Track clips directly on rhythm.
+                </p>
+                <button
+                  onClick={() => {
+                    const res = onAutoBeatSync();
+                    if (res) {
+                      flashStatus(`Synced ${res.cutsCount} cuts to "${res.songName}" beats!`);
+                    } else {
+                      flashStatus('Add at least 1 photo/video clip first.');
+                    }
+                  }}
+                  className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold cursor-pointer"
+                >
+                  Auto-Sync Clips to Music Beats
+                </button>
+              </div>
+
+              {/* 2. AI Auto-Captions / Subtitles */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Captions className="w-4 h-4 text-amber-400" />
+                  AI Auto-Captions / Subtitles
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => setCaptionLang('english')}
+                    className={`py-1.5 rounded border text-[11px] font-medium cursor-pointer ${
+                      captionLang === 'english'
+                        ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                        : 'bg-[#1A1A22] border-[#2E2E3A] text-[#C8CCD6]'
+                    }`}
+                  >
+                    English Preset
+                  </button>
+                  <button
+                    onClick={() => setCaptionLang('roman-urdu')}
+                    className={`py-1.5 rounded border text-[11px] font-medium cursor-pointer ${
+                      captionLang === 'roman-urdu'
+                        ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                        : 'bg-[#1A1A22] border-[#2E2E3A] text-[#C8CCD6]'
+                    }`}
+                  >
+                    Roman Urdu
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {CAPTION_STYLE_PRESETS.map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => setCaptionStyleId(st.id)}
+                      className={`py-1 px-1.5 rounded border text-[10px] font-medium cursor-pointer truncate ${
+                        captionStyleId === st.id
+                          ? 'bg-amber-400/15 border-amber-400 text-amber-300'
+                          : 'bg-[#1A1A22] border-[#2E2E3A] text-[#B8BCC8]'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={customCaptionInput}
+                  onChange={(e) => setCustomCaptionInput(e.target.value)}
+                  placeholder={`Optional custom lines (one per subtitle)...\n${CAPTION_SCRIPT_PRESETS[captionLang][0]}`}
+                  className="w-full bg-[#15151B] border border-[#2F2F3B] focus:border-[#00E5D4] rounded p-2 text-[11px] text-white placeholder:text-[#666B7A] outline-none resize-none"
+                />
+
+                <button
+                  onClick={() => {
+                    const parsed = customCaptionInput
+                      .split('\n')
+                      .map((l) => l.trim())
+                      .filter(Boolean);
+                    const count = onGenerateCaptions(
+                      captionLang,
+                      captionStyleId,
+                      parsed.length > 0 ? parsed : undefined
+                    );
+                    flashStatus(`Added ${count} animated captions to Text track!`);
+                  }}
+                  className="w-full py-2 rounded-md bg-amber-400 hover:bg-amber-300 text-[#0A1114] text-xs font-bold cursor-pointer"
+                >
+                  Generate Animated Subtitles
+                </button>
+              </div>
+
+              {/* 3. AI Smart Color Match & Auto-Enhance */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Wand2 className="w-4 h-4 text-[#00E5D4]" />
+                  Smart Color Match & Auto-Enhance
+                </div>
+                <p className="text-[11px] text-[#9CA1B0] leading-snug">
+                  Analyzes exposure & white balance in-browser to balance HDR contrast, skin glow, and crispness.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => {
+                      const n = onSmartColorMatch(false);
+                      flashStatus(n > 0 ? 'Smart enhanced active clip!' : 'No visual clip selected.');
+                    }}
+                    className="py-1.5 px-2 rounded bg-[#2B2B37] hover:bg-[#353545] border border-[#3A3A48] text-[11px] font-semibold text-white cursor-pointer"
+                  >
+                    Enhance Clip
+                  </button>
+                  <button
+                    onClick={() => {
+                      const n = onSmartColorMatch(true);
+                      flashStatus(`Color matched & enhanced ${n} clips!`);
+                    }}
+                    className="py-1.5 px-2 rounded bg-[#00E5D4]/15 hover:bg-[#00E5D4]/25 border border-[#00E5D4] text-[11px] font-semibold text-[#00E5D4] cursor-pointer"
+                  >
+                    Match All Clips
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. AI Voice Changer Effects */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Mic2 className="w-4 h-4 text-emerald-400" />
+                    AI Voice Changer Effects
+                  </span>
+                  {activeAudioClip?.voiceEffect && activeAudioClip.voiceEffect !== 'none' && (
+                    <span className="text-[10px] font-semibold text-emerald-400 uppercase">
+                      {activeAudioClip.voiceEffect}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'none', label: 'Original' },
+                      { id: 'deep', label: 'Deep Bass' },
+                      { id: 'chipmunk', label: 'Chipmunk' },
+                      { id: 'robot', label: 'Robot' },
+                      { id: 'echo', label: 'Studio Echo' },
+                      { id: 'radio', label: 'Vintage Radio' },
+                    ] as { id: VoiceEffectId; label: string }[]
+                  ).map((vf) => {
+                    const active = (activeAudioClip?.voiceEffect || 'none') === vf.id;
+                    return (
+                      <button
+                        key={vf.id}
+                        onClick={() => {
+                          onApplyVoiceEffect(vf.id);
+                          flashStatus(`Voice preset "${vf.label}" applied to Audio track.`);
+                        }}
+                        className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
+                          active
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                            : 'bg-[#1A1A22] border-[#2E2E3A] text-[#C8CCD6] hover:border-emerald-400/50'
+                        }`}
+                      >
+                        {vf.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* AUDIO / MUSIC & SONGS TAB WITH SEARCH */}
           {activeTab === 'audio' && (
             <>
-              {/* Song Search Bar */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -415,7 +820,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </button>
               </form>
 
-              {/* Quick Mood Filter Buttons */}
               <div className="flex flex-wrap gap-1">
                 {QUICK_SONG_MOODS.map((mood) => {
                   const active = audioQuery.toLowerCase() === mood.toLowerCase();
@@ -435,7 +839,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 })}
               </div>
 
-              {/* Category Tabs */}
               <div className="flex items-center gap-1 p-0.5 bg-[#131317] rounded-md">
                 {(['all', 'Songs', 'Sound FX'] as const).map((f) => (
                   <button
@@ -452,7 +855,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 ))}
               </div>
 
-              {/* Online Song Results (if searched) */}
               {onlineError && (
                 <p className="text-[11px] text-amber-400/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5">
                   {onlineError}
@@ -511,7 +913,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               )}
 
-              {/* Built-in & Imported Songs / SFX */}
               <div className="space-y-1.5">
                 {filteredAudio.length === 0 ? (
                   <div className="py-6 text-center space-y-2">
@@ -801,38 +1202,145 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           )}
 
-          {/* CUTOUT / CHROMA KEY TAB */}
+          {/* CUTOUT & REMOVER TOOLS TAB (100% OFFLINE) */}
           {activeTab === 'cutout' && (
             <div className="space-y-3">
-              <p className="text-[11px] text-[#858A99]">
-                Remove Green Screen or Blue Screen backgrounds from the selected video or overlay clip.
-              </p>
-              <div className="space-y-2">
+              {/* Section 1: Auto Background Remover */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                    <UserX className="w-4 h-4 text-[#00E5D4]" />
+                    Auto Background Remover
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={bgRem.enabled}
+                    onChange={(e) => onUpdateBgRemover({ enabled: e.target.checked })}
+                    className="accent-[#00E5D4] w-4 h-4 cursor-pointer"
+                  />
+                </div>
+                <p className="text-[10px] text-[#9CA1B0]">
+                  1-click smart background cutout for photos & videos (transparent or custom fill).
+                </p>
                 <button
-                  onClick={() => onEnableChromaKey('#00FF00')}
-                  className="w-full p-2.5 rounded-md bg-[#22222A] border border-[#2F2F39] hover:border-emerald-400 flex items-center gap-2.5 cursor-pointer"
+                  onClick={() => onUpdateBgRemover({ enabled: !bgRem.enabled })}
+                  className={`w-full py-1.5 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                    bgRem.enabled
+                      ? 'bg-[#00E5D4] text-[#0A1114]'
+                      : 'bg-[#2B2B37] hover:bg-[#353545] text-white border border-[#3B3B4A]'
+                  }`}
                 >
-                  <span className="w-5 h-5 rounded bg-[#00FF00] border border-white/20 shrink-0" />
-                  <div className="text-left">
-                    <div className="text-xs font-semibold text-white">Green Screen Key</div>
-                    <div className="text-[10px] text-[#858A99]">Chroma key #00FF00</div>
-                  </div>
+                  {bgRem.enabled ? 'Auto Cutout Active (Click to Off)' : '1-Click Remove Background'}
                 </button>
 
-                <button
-                  onClick={() => onEnableChromaKey('#0047FF')}
-                  className="w-full p-2.5 rounded-md bg-[#22222A] border border-[#2F2F39] hover:border-blue-400 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <span className="w-5 h-5 rounded bg-[#0047FF] border border-white/20 shrink-0" />
-                  <div className="text-left">
-                    <div className="text-xs font-semibold text-white">Blue Screen Key</div>
-                    <div className="text-[10px] text-[#858A99]">Chroma key #0047FF</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['transparent', 'color', 'blur'] as const).map((rm) => (
+                    <button
+                      key={rm}
+                      onClick={() => onUpdateBgRemover({ enabled: true, replaceMode: rm })}
+                      className={`py-1 rounded border text-[10px] capitalize cursor-pointer ${
+                        bgRem.replaceMode === rm && bgRem.enabled
+                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4] font-semibold'
+                          : 'bg-[#191920] border-[#2E2E3A] text-[#C8CCD6]'
+                      }`}
+                    >
+                      {rm === 'transparent' ? 'Cutout' : rm === 'color' ? 'Color BG' : 'Blur BG'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section 2: Chroma Key (Green Screen) */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Chroma Key (Green Screen)</span>
+                  <input
+                    type="checkbox"
+                    checked={chroma.enabled}
+                    onChange={(e) => onUpdateChromaKey({ enabled: e.target.checked })}
+                    className="accent-[#00E5D4] w-4 h-4 cursor-pointer"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => onEnableChromaKey('#00FF00')}
+                    className="py-1.5 px-2 rounded bg-[#191920] border border-[#2E2E3A] hover:border-emerald-400 flex items-center gap-1.5 text-[11px] text-white cursor-pointer"
+                  >
+                    <span className="w-3.5 h-3.5 rounded bg-[#00FF00] border border-white/25 shrink-0" />
+                    Green Screen
+                  </button>
+                  <button
+                    onClick={() => onEnableChromaKey('#0047FF')}
+                    className="py-1.5 px-2 rounded bg-[#191920] border border-[#2E2E3A] hover:border-blue-400 flex items-center gap-1.5 text-[11px] text-white cursor-pointer"
+                  >
+                    <span className="w-3.5 h-3.5 rounded bg-[#0047FF] border border-white/25 shrink-0" />
+                    Blue Screen
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#9CA1B0]">Custom Key Color</span>
+                  <input
+                    type="color"
+                    value={chroma.color}
+                    onChange={(e) => onUpdateChromaKey({ enabled: true, color: e.target.value })}
+                    className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#9CA1B0]">
+                    <span>Intensity (Tolerance)</span>
+                    <span className="font-mono text-white">{chroma.similarity}%</span>
                   </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    value={chroma.similarity}
+                    onChange={(e) =>
+                      onUpdateChromaKey({ enabled: true, similarity: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#9CA1B0]">
+                    <span>Shadow / Edge Feather</span>
+                    <span className="font-mono text-white">{chroma.feather}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={chroma.feather}
+                    onChange={(e) =>
+                      onUpdateChromaKey({ enabled: true, feather: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+              </div>
+
+              {/* Section 3: Magic Brush / Object Remover */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Eraser className="w-4 h-4 text-[#00E5D4]" />
+                  Magic Brush / Object Remover
+                </div>
+                <p className="text-[10px] text-[#9CA1B0]">
+                  Paint over watermarks, objects, or people in a photo/frame to erase or smooth-fill them.
+                </p>
+                <button
+                  onClick={onOpenMagicBrush}
+                  className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                  Open Magic Brush Tool
                 </button>
               </div>
-              <p className="text-[11px] text-[#858A99]">
-                Fine-tune Similarity & Edge Feather in the right-hand Inspector under Cutout.
-              </p>
             </div>
           )}
         </div>

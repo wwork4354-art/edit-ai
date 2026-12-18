@@ -4,6 +4,7 @@ import { EnhanceStudioModal } from './components/EnhanceStudioModal';
 import { ExportModal } from './components/ExportModal';
 import { InspectorPanel } from './components/InspectorPanel';
 import { LeftSidebar } from './components/LeftSidebar';
+import { MagicBrushModal } from './components/MagicBrushModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ThemeModal } from './components/ThemeModal';
@@ -19,11 +20,21 @@ import {
   FILTER_PRESETS,
 } from './data/presets';
 import {
+  buildTemplateClips,
+  CAPTION_SCRIPT_PRESETS,
+  CAPTION_STYLE_PRESETS,
+  VideoTemplate,
+} from './data/templates';
+import {
   AspectRatio,
+  BgRemoverSettings,
+  ChromaKeySettings,
   ColorAdjustments,
   DressSwapConfig,
   FilterPresetId,
+  InspectorTab,
   MediaItem,
+  ObjectRemoverSettings,
   ProjectState,
   SidebarTab,
   StickerData,
@@ -32,9 +43,11 @@ import {
   TrackType,
   TransitionType,
   VideoEffectId,
+  VoiceEffectId,
 } from './types/editor';
 import { audioEngine, extractAudioWaveform } from './utils/audioSynth';
 import { MediaCacheEntry } from './utils/canvasRenderer';
+import { computeSmartAutoEnhance } from './utils/imageEnhance';
 import {
   evaluateSpeedCurveMediaTime,
   getInstantSpeedAtTime,
@@ -91,6 +104,8 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [showEnhanceStudio, setShowEnhanceStudio] = useState<boolean>(false);
   const [showDressStudio, setShowDressStudio] = useState<boolean>(false);
+  const [showMagicBrush, setShowMagicBrush] = useState<boolean>(false);
+  const [requestedInspectorTab, setRequestedInspectorTab] = useState<InspectorTab | null>(null);
   const [showThemes, setShowThemes] = useState<boolean>(false);
   const [theme, setTheme] = useState<StudioTheme>(() => loadSavedTheme());
   const [lastSavedText, setLastSavedText] = useState<string>('Saved locally');
@@ -553,6 +568,224 @@ export default function App() {
       },
     });
     setSelectedClipId(target.id);
+    setRequestedInspectorTab('cutout');
+  };
+
+  const handleUpdateChromaKey = (patch: Partial<ChromaKeySettings>) => {
+    const target = findTargetVisualClip() || project.clips.find((c) => c.trackType === 'video' || c.trackType === 'overlay');
+    if (!target) return;
+    const prev = target.chromaKey || { enabled: false, color: '#00FF00', similarity: 35, feather: 15 };
+    handleUpdateClip(target.id, { chromaKey: { ...prev, ...patch } });
+    setSelectedClipId(target.id);
+  };
+
+  const handleUpdateBgRemover = (patch: Partial<BgRemoverSettings>) => {
+    const target = findTargetVisualClip() || project.clips.find((c) => c.trackType === 'video' || c.trackType === 'overlay');
+    if (!target) return;
+    const prev = target.bgRemover || {
+      enabled: false,
+      sensitivity: 46,
+      feather: 22,
+      replaceMode: 'transparent' as const,
+      replaceColor: '#09090B',
+    };
+    handleUpdateClip(target.id, { bgRemover: { ...prev, ...patch } });
+    setSelectedClipId(target.id);
+    setRequestedInspectorTab('cutout');
+  };
+
+  const handleApplyObjectRemover = (clipId: string, config: ObjectRemoverSettings) => {
+    handleUpdateClip(clipId, { objectRemover: config });
+    setSelectedClipId(clipId);
+    setRequestedInspectorTab('cutout');
+  };
+
+  const handleQuickJump = (target: 'cutout' | 'chroma' | 'keyframes' | 'mask') => {
+    const visual =
+      findTargetVisualClip() ||
+      project.clips.find((c) => c.trackType === 'video' || c.trackType === 'overlay');
+    if (!visual) {
+      setActiveTab(target === 'cutout' || target === 'chroma' ? 'cutout' : 'media');
+      return;
+    }
+    setSelectedClipId(visual.id);
+    if (target === 'chroma') {
+      const prev = visual.chromaKey || { enabled: false, color: '#00FF00', similarity: 38, feather: 16 };
+      if (!prev.enabled) {
+        handleUpdateClip(visual.id, { chromaKey: { ...prev, enabled: true } });
+      }
+      setRequestedInspectorTab('cutout');
+    } else if (target === 'cutout') {
+      setRequestedInspectorTab('cutout');
+    } else if (target === 'mask') {
+      setRequestedInspectorTab('mask');
+    } else if (target === 'keyframes') {
+      setRequestedInspectorTab('basic');
+    }
+  };
+
+  const handleUseTemplate = (tpl: VideoTemplate) => {
+    setIsPlaying(false);
+    setPlayheadTime(0);
+    const built = buildTemplateClips(tpl, project.media);
+    commitClipsChange(() => built.clips);
+    setProject((prev) => ({
+      ...prev,
+      name: tpl.name,
+      aspectRatio: built.aspectRatio,
+    }));
+    if (built.clips[0]) setSelectedClipId(built.clips[0].id);
+  };
+
+  const handleAutoBeatSync = (): { cutsCount: number; songName: string } | null => {
+    const videoClips = project.clips
+      .filter((c) => c.trackType === 'video')
+      .sort((a, b) => a.startTime - b.startTime);
+    if (videoClips.length === 0) return null;
+
+    let audioClip = project.clips.find((c) => c.trackType === 'audio');
+    const fallbackSong = project.media.find((m) => m.id === 'audio-phonk') || project.media.find((m) => m.type === 'audio');
+    const audioMedia =
+      (audioClip?.mediaId && project.media.find((m) => m.id === audioClip!.mediaId)) || fallbackSong;
+    if (!audioMedia) return null;
+
+    const totalLen = Math.max(8, Math.min(16, totalDuration || 10));
+    const rawBeats = audioEngine.detectBeatTimes(audioMedia, totalLen);
+    const beats = rawBeats.length >= 2 ? rawBeats : [0, 1.5, 3, 4.5, 6, 7.5, 9];
+    const boundaries = beats[0] > 0.2 ? [0, ...beats] : [...beats];
+    if (boundaries[boundaries.length - 1] < totalLen - 0.5) {
+      boundaries.push(Number(totalLen.toFixed(2)));
+    }
+
+    const syncedVideo: TimelineClip[] = [];
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const start = boundaries[i];
+      const dur = Number((boundaries[i + 1] - start).toFixed(2));
+      if (dur < 0.35) continue;
+      const srcClip = videoClips[i % videoClips.length];
+      syncedVideo.push({
+        ...srcClip,
+        id: `beatsync-${i}-${Date.now()}`,
+        startTime: start,
+        duration: dur,
+        speedCurve: i % 2 === 0 ? 'hero' : 'montage',
+        motionBlur: true,
+        motionBlurAmount: 55,
+        animation: i % 2 === 0 ? 'zoomIn' : 'shakeIn',
+        transitionIn: i > 0 ? { type: i % 2 === 0 ? 'zoomIn' : 'fadeWhite', duration: 0.28 } : undefined,
+      });
+    }
+
+    const nonVideo = project.clips.filter((c) => c.trackType !== 'video');
+    if (!audioClip) {
+      audioClip = createBaseClip({
+        id: `beatsync-audio-${Date.now()}`,
+        trackType: 'audio',
+        mediaId: audioMedia.id,
+        name: audioMedia.name,
+        startTime: 0,
+        duration: totalLen,
+        sourceDuration: audioMedia.duration,
+        volume: 0.85,
+      });
+      nonVideo.push(audioClip);
+    }
+
+    commitClipsChange(() => [...syncedVideo, ...nonVideo]);
+    if (syncedVideo[0]) setSelectedClipId(syncedVideo[0].id);
+    setPlayheadTime(0);
+    return { cutsCount: syncedVideo.length, songName: audioMedia.name };
+  };
+
+  const handleGenerateCaptions = (
+    lang: 'english' | 'roman-urdu',
+    styleId: string,
+    customLines?: string[]
+  ): number => {
+    const lines = customLines && customLines.length > 0 ? customLines : CAPTION_SCRIPT_PRESETS[lang];
+    const preset = CAPTION_STYLE_PRESETS.find((s) => s.id === styleId) || CAPTION_STYLE_PRESETS[0];
+    const span = Math.max(8, totalDuration || 10);
+    const eachDur = Number(Math.max(1.8, Math.min(3.4, span / lines.length)).toFixed(2));
+
+    const newCaptions: TimelineClip[] = lines.map((line, idx) =>
+      createBaseClip({
+        id: `aicap-${Date.now()}-${idx}`,
+        trackType: 'text',
+        name: line.slice(0, 26),
+        startTime: Number((idx * eachDur).toFixed(2)),
+        duration: Number((eachDur - 0.1).toFixed(2)),
+        y: 0.34,
+        textData: {
+          content: line,
+          fontFamily: preset.style.fontFamily || 'Plus Jakarta Sans',
+          fontSize: preset.style.fontSize || 38,
+          fontWeight: preset.style.fontWeight || 700,
+          color: preset.style.color || '#FFFFFF',
+          bgColor: preset.style.bgColor || '#00E5D4',
+          bgOpacity: preset.style.bgOpacity ?? 1,
+          strokeColor: preset.style.strokeColor || '#000000',
+          strokeWidth: preset.style.strokeWidth ?? 0,
+          align: 'center',
+          shadow: Boolean(preset.style.shadow),
+          animation: preset.animation,
+          letterSpacing: 1,
+        },
+      })
+    );
+
+    commitClipsChange((prev) => [...prev, ...newCaptions]);
+    if (newCaptions[0]) setSelectedClipId(newCaptions[0].id);
+    return newCaptions.length;
+  };
+
+  const handleSmartColorMatch = (applyAll: boolean): number => {
+    const cache = mediaCacheRef.current;
+    if (applyAll) {
+      const targets = project.clips.filter((c) => c.trackType === 'video' || c.trackType === 'overlay');
+      if (targets.length === 0) return 0;
+      commitClipsChange((prev) =>
+        prev.map((c) => {
+          if (c.trackType !== 'video' && c.trackType !== 'overlay') return c;
+          const entry = c.mediaId ? cache.get(c.mediaId) : undefined;
+          const adj = computeSmartAutoEnhance(entry?.loaded ? entry.element : null);
+          return { ...c, adjustments: adj };
+        })
+      );
+      return targets.length;
+    }
+
+    const target = findTargetVisualClip();
+    if (!target) return 0;
+    const entry = target.mediaId ? cache.get(target.mediaId) : undefined;
+    const adj = computeSmartAutoEnhance(entry?.loaded ? entry.element : null);
+    handleUpdateClip(target.id, { adjustments: adj });
+    setSelectedClipId(target.id);
+    return 1;
+  };
+
+  const handleApplyVoiceEffect = (effect: VoiceEffectId) => {
+    const selAudio = project.clips.find((c) => c.id === selectedClipId && c.trackType === 'audio');
+    const firstAudio = selAudio || project.clips.find((c) => c.trackType === 'audio');
+    if (firstAudio) {
+      handleUpdateClip(firstAudio.id, { voiceEffect: effect });
+      setSelectedClipId(firstAudio.id);
+      return;
+    }
+    const fallbackSong = project.media.find((m) => m.type === 'audio');
+    if (!fallbackSong) return;
+    const clipId = `audio-voice-${Date.now()}`;
+    const newClip = createBaseClip({
+      id: clipId,
+      trackType: 'audio',
+      mediaId: fallbackSong.id,
+      name: fallbackSong.name,
+      startTime: 0,
+      duration: Math.min(fallbackSong.duration, Math.max(8, totalDuration || 12)),
+      sourceDuration: fallbackSong.duration,
+      voiceEffect: effect,
+    });
+    commitClipsChange((prev) => [...prev, newClip]);
+    setSelectedClipId(clipId);
   };
 
   const handleApplyEffect = (effectId: VideoEffectId) => {
@@ -743,6 +976,10 @@ export default function App() {
 
   const selectedClip = project.clips.find((c) => c.id === selectedClipId) || null;
   const activeVisualClip = findTargetVisualClip() || null;
+  const activeAudioClip =
+    project.clips.find((c) => c.id === selectedClipId && c.trackType === 'audio') ||
+    project.clips.find((c) => c.trackType === 'audio') ||
+    null;
 
   const memoizedCache = useMemo(() => {
     void mediaVersion;
@@ -792,6 +1029,8 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           mediaItems={project.media}
+          activeVisualClip={activeVisualClip}
+          activeAudioClip={activeAudioClip}
           onImportFiles={handleImportFiles}
           onAddMediaClip={handleAddMediaClip}
           onAddExternalAudioClip={handleAddExternalAudioClip}
@@ -809,7 +1048,18 @@ export default function App() {
             setIsPlaying(false);
             setShowDressStudio(true);
           }}
+          onOpenMagicBrush={() => {
+            setIsPlaying(false);
+            setShowMagicBrush(true);
+          }}
+          onUpdateBgRemover={handleUpdateBgRemover}
+          onUpdateChromaKey={handleUpdateChromaKey}
           onEnableChromaKey={handleEnableChromaKey}
+          onUseTemplate={handleUseTemplate}
+          onAutoBeatSync={handleAutoBeatSync}
+          onGenerateCaptions={handleGenerateCaptions}
+          onSmartColorMatch={handleSmartColorMatch}
+          onApplyVoiceEffect={handleApplyVoiceEffect}
           activeFilterId={activeVisualClip?.filterPreset}
           activeEffectId={activeVisualClip?.effect}
           activeTransitionId={selectedClip?.transitionIn?.type}
@@ -851,6 +1101,9 @@ export default function App() {
           aspectRatio={project.aspectRatio}
           fps={project.fps}
           bgColor={project.bgColor}
+          requestedTab={requestedInspectorTab}
+          onClearRequestedTab={() => setRequestedInspectorTab(null)}
+          onQuickJump={handleQuickJump}
           onUpdateClip={handleUpdateClip}
           onDeleteClip={handleDeleteClip}
           onSeek={(t) => {
@@ -869,6 +1122,10 @@ export default function App() {
           onOpenDressStudio={() => {
             setIsPlaying(false);
             setShowDressStudio(true);
+          }}
+          onOpenMagicBrush={() => {
+            setIsPlaying(false);
+            setShowMagicBrush(true);
           }}
         />
       </main>
@@ -931,6 +1188,16 @@ export default function App() {
           handleUpdateClip(clipId, { dressSwap: config })
         }
         onAddOutfitOverlay={handleAddOutfitOverlay}
+        onImportFile={handleImportAndAddToMain}
+      />
+
+      <MagicBrushModal
+        isOpen={showMagicBrush}
+        onClose={() => setShowMagicBrush(false)}
+        targetClip={activeVisualClip}
+        mediaItems={project.media}
+        mediaCache={memoizedCache}
+        onApplyObjectRemover={handleApplyObjectRemover}
         onImportFile={handleImportAndAddToMain}
       />
 

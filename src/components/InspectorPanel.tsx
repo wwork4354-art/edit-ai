@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -6,12 +6,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Diamond,
+  Eraser,
   FlipHorizontal,
   FlipVertical,
+  Layers,
   RotateCcw,
+  ScissorsLineDashed,
   Shirt,
   Sliders,
+  Sparkles,
   Trash2,
+  UserX,
   Volume2,
   VolumeX,
   Wand2,
@@ -51,6 +56,9 @@ interface InspectorPanelProps {
   aspectRatio: AspectRatio;
   fps: 24 | 30 | 60;
   bgColor: string;
+  requestedTab?: InspectorTab | null;
+  onClearRequestedTab?: () => void;
+  onQuickJump: (target: 'cutout' | 'chroma' | 'keyframes' | 'mask') => void;
   onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
   onDeleteClip: (clipId: string) => void;
   onSeek: (time: number) => void;
@@ -59,6 +67,7 @@ interface InspectorPanelProps {
   onChangeBgColor: (color: string) => void;
   onOpenEnhanceStudio: () => void;
   onOpenDressStudio: () => void;
+  onOpenMagicBrush: () => void;
 }
 
 interface SliderRowProps {
@@ -272,6 +281,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   aspectRatio,
   fps,
   bgColor,
+  requestedTab,
+  onClearRequestedTab,
+  onQuickJump,
   onUpdateClip,
   onDeleteClip,
   onSeek,
@@ -280,8 +292,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onChangeBgColor,
   onOpenEnhanceStudio,
   onOpenDressStudio,
+  onOpenMagicBrush,
 }) => {
   const [videoTab, setVideoTab] = useState<InspectorTab>('basic');
+
+  useEffect(() => {
+    if (requestedTab) {
+      setVideoTab(requestedTab);
+      onClearRequestedTab?.();
+    }
+  }, [requestedTab, onClearRequestedTab]);
 
   if (!selectedClip) {
     return (
@@ -352,6 +372,42 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 onChange={(e) => onChangeBgColor(e.target.value)}
                 className="w-7 h-7 rounded bg-transparent border border-[#3B3B48] cursor-pointer"
               />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#26262E] space-y-2">
+            <label className="text-[11px] font-medium text-[#9CA1B0] block">
+              Quick Tool Shortcuts
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                onClick={() => onQuickJump('cutout')}
+                className="py-2 px-2.5 rounded-md bg-[#22222A] hover:border-[#00E5D4] border border-[#32323E] text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              >
+                <ScissorsLineDashed className="w-3.5 h-3.5 text-[#00E5D4]" />
+                Cutout
+              </button>
+              <button
+                onClick={() => onQuickJump('chroma')}
+                className="py-2 px-2.5 rounded-md bg-[#22222A] hover:border-emerald-400 border border-[#32323E] text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                Chroma Key
+              </button>
+              <button
+                onClick={() => onQuickJump('keyframes')}
+                className="py-2 px-2.5 rounded-md bg-[#22222A] hover:border-amber-400 border border-[#32323E] text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              >
+                <Diamond className="w-3.5 h-3.5 text-amber-400" />
+                Keyframes
+              </button>
+              <button
+                onClick={() => onQuickJump('mask')}
+                className="py-2 px-2.5 rounded-md bg-[#22222A] hover:border-[#00E5D4] border border-[#32323E] text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-[#00E5D4]" />
+                Mask
+              </button>
             </div>
           </div>
 
@@ -802,7 +858,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   { id: 'none', label: 'Original' },
                   { id: 'deep', label: 'Deep Bass' },
                   { id: 'chipmunk', label: 'Chipmunk' },
-                  { id: 'echo', label: 'Echo Hall' },
+                  { id: 'robot', label: 'Robot' },
+                  { id: 'echo', label: 'Studio Echo' },
                   { id: 'radio', label: 'Vintage Radio' },
                 ] as { id: VoiceEffectId; label: string }[]
               ).map((vf) => (
@@ -1244,107 +1301,223 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </>
         )}
 
-        {videoTab === 'cutout' && (
-          <div className="space-y-4">
-            {/* Dress & Outfit Changer */}
-            <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
-                  <Shirt className="w-3.5 h-3.5 text-[#00E5D4]" />
-                  Dress & Outfit Studio
-                </span>
-                {selectedClip.dressSwap?.enabled && (
-                  <button
-                    onClick={() => onUpdateClip(selectedClip.id, { dressSwap: undefined })}
-                    className="text-[10px] text-rose-400 hover:underline cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <p className="text-[11px] text-[#9CA1B0]">
-                Change outfit colors, apply silk/zari/denim textures, or fit outfit overlays on this clip.
-              </p>
-              <button
-                onClick={onOpenDressStudio}
-                className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold cursor-pointer"
-              >
-                Edit Dress / Outfit
-              </button>
-            </div>
-
-            {/* Chroma Key / Green Screen */}
-            <div className="pt-2 border-t border-[#26262E] space-y-3">
-              <label className="flex items-center justify-between text-xs font-semibold text-white cursor-pointer">
-                <span>Chroma Key (Green Screen)</span>
-                <input
-                  type="checkbox"
-                  checked={chroma.enabled}
-                  onChange={(e) =>
-                    onUpdateClip(selectedClip.id, {
-                      chromaKey: { ...chroma, enabled: e.target.checked },
-                    })
-                  }
-                  className="accent-[#00E5D4]"
-                />
-              </label>
-
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[#9CA1B0]">Key Color</span>
-                <div className="flex items-center gap-1.5">
-                  {['#00FF00', '#0047FF', '#FFFFFF'].map((c) => (
-                    <button
-                      key={c}
-                      onClick={() =>
-                        onUpdateClip(selectedClip.id, {
-                          chromaKey: { ...chroma, enabled: true, color: c },
-                        })
-                      }
-                      style={{ backgroundColor: c }}
-                      className="w-5 h-5 rounded border border-white/25 cursor-pointer"
-                    />
-                  ))}
+        {videoTab === 'cutout' && (() => {
+          const bgRem = selectedClip.bgRemover || {
+            enabled: false,
+            sensitivity: 46,
+            feather: 22,
+            replaceMode: 'transparent' as const,
+            replaceColor: '#09090B',
+          };
+          const objRem = selectedClip.objectRemover;
+          return (
+            <div className="space-y-4">
+              {/* 1. Auto Background Remover */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <label className="flex items-center justify-between text-xs font-semibold text-white cursor-pointer">
+                  <span className="inline-flex items-center gap-1.5">
+                    <UserX className="w-3.5 h-3.5 text-[#00E5D4]" />
+                    Auto Background Remover
+                  </span>
                   <input
-                    type="color"
-                    value={chroma.color}
+                    type="checkbox"
+                    checked={bgRem.enabled}
                     onChange={(e) =>
                       onUpdateClip(selectedClip.id, {
-                        chromaKey: { ...chroma, enabled: true, color: e.target.value },
+                        bgRemover: { ...bgRem, enabled: e.target.checked },
                       })
                     }
-                    className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+                    className="accent-[#00E5D4]"
                   />
+                </label>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {(['transparent', 'color', 'blur'] as const).map((rm) => (
+                    <button
+                      key={rm}
+                      onClick={() =>
+                        onUpdateClip(selectedClip.id, {
+                          bgRemover: { ...bgRem, enabled: true, replaceMode: rm },
+                        })
+                      }
+                      className={`py-1 rounded border text-[10px] capitalize cursor-pointer ${
+                        bgRem.replaceMode === rm && bgRem.enabled
+                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4] font-semibold'
+                          : 'bg-[#1A1A22] border-[#2E2E3A] text-[#C8CCD6]'
+                      }`}
+                    >
+                      {rm === 'transparent' ? 'Cutout' : rm === 'color' ? 'Color BG' : 'Blur BG'}
+                    </button>
+                  ))}
                 </div>
+
+                {bgRem.replaceMode === 'color' && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#9CA1B0]">Replacement BG Color</span>
+                    <input
+                      type="color"
+                      value={bgRem.replaceColor}
+                      onChange={(e) =>
+                        onUpdateClip(selectedClip.id, {
+                          bgRemover: { ...bgRem, enabled: true, replaceColor: e.target.value },
+                        })
+                      }
+                      className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                <SliderRow
+                  label="Cut Sensitivity"
+                  value={bgRem.sensitivity}
+                  min={10}
+                  max={100}
+                  unit="%"
+                  onChange={(val) =>
+                    onUpdateClip(selectedClip.id, {
+                      bgRemover: { ...bgRem, enabled: true, sensitivity: val },
+                    })
+                  }
+                />
+
+                <SliderRow
+                  label="Edge Softness"
+                  value={bgRem.feather}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  onChange={(val) =>
+                    onUpdateClip(selectedClip.id, {
+                      bgRemover: { ...bgRem, enabled: true, feather: val },
+                    })
+                  }
+                />
               </div>
 
-              <SliderRow
-                label="Strength / Similarity"
-                value={chroma.similarity}
-                min={5}
-                max={100}
-                unit="%"
-                onChange={(val) =>
-                  onUpdateClip(selectedClip.id, {
-                    chromaKey: { ...chroma, similarity: val },
-                  })
-                }
-              />
+              {/* 2. Chroma Key / Green Screen */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-3">
+                <label className="flex items-center justify-between text-xs font-semibold text-white cursor-pointer">
+                  <span>Chroma Key (Green Screen)</span>
+                  <input
+                    type="checkbox"
+                    checked={chroma.enabled}
+                    onChange={(e) =>
+                      onUpdateClip(selectedClip.id, {
+                        chromaKey: { ...chroma, enabled: e.target.checked },
+                      })
+                    }
+                    className="accent-[#00E5D4]"
+                  />
+                </label>
 
-              <SliderRow
-                label="Edge Feather / Spill"
-                value={chroma.feather}
-                min={0}
-                max={100}
-                unit="%"
-                onChange={(val) =>
-                  onUpdateClip(selectedClip.id, {
-                    chromaKey: { ...chroma, feather: val },
-                  })
-                }
-              />
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-[#9CA1B0]">Key Color</span>
+                  <div className="flex items-center gap-1.5">
+                    {['#00FF00', '#0047FF', '#FFFFFF'].map((c) => (
+                      <button
+                        key={c}
+                        onClick={() =>
+                          onUpdateClip(selectedClip.id, {
+                            chromaKey: { ...chroma, enabled: true, color: c },
+                          })
+                        }
+                        style={{ backgroundColor: c }}
+                        className="w-5 h-5 rounded border border-white/25 cursor-pointer"
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={chroma.color}
+                      onChange={(e) =>
+                        onUpdateClip(selectedClip.id, {
+                          chromaKey: { ...chroma, enabled: true, color: e.target.value },
+                        })
+                      }
+                      className="w-6 h-6 rounded bg-transparent border border-[#32323E] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <SliderRow
+                  label="Intensity (Tolerance)"
+                  value={chroma.similarity}
+                  min={5}
+                  max={100}
+                  unit="%"
+                  onChange={(val) =>
+                    onUpdateClip(selectedClip.id, {
+                      chromaKey: { ...chroma, enabled: true, similarity: val },
+                    })
+                  }
+                />
+
+                <SliderRow
+                  label="Shadow / Edge Feather"
+                  value={chroma.feather}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  onChange={(val) =>
+                    onUpdateClip(selectedClip.id, {
+                      chromaKey: { ...chroma, enabled: true, feather: val },
+                    })
+                  }
+                />
+              </div>
+
+              {/* 3. Magic Brush / Object Remover */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                    <Eraser className="w-3.5 h-3.5 text-[#00E5D4]" />
+                    Magic Brush / Object Remover
+                  </span>
+                  {objRem?.enabled && objRem.strokes.length > 0 && (
+                    <button
+                      onClick={() => onUpdateClip(selectedClip.id, { objectRemover: undefined })}
+                      className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#9CA1B0]">
+                  Paint over watermarks or unwanted objects to erase or smart smooth-fill them.
+                </p>
+                <button
+                  onClick={onOpenMagicBrush}
+                  className="w-full py-2 rounded-md bg-[#2A2A37] hover:border-[#00E5D4] border border-[#3A3A4A] text-white text-xs font-bold cursor-pointer"
+                >
+                  {objRem?.enabled ? 'Edit Magic Brush Strokes' : 'Open Magic Brush Remover'}
+                </button>
+              </div>
+
+              {/* Dress & Outfit Changer */}
+              <div className="p-3 rounded-lg bg-[#22222B] border border-[#2F2F3B] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5">
+                    <Shirt className="w-3.5 h-3.5 text-[#00E5D4]" />
+                    Dress & Outfit Studio
+                  </span>
+                  {selectedClip.dressSwap?.enabled && (
+                    <button
+                      onClick={() => onUpdateClip(selectedClip.id, { dressSwap: undefined })}
+                      className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <button
+                  onClick={onOpenDressStudio}
+                  className="w-full py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold cursor-pointer"
+                >
+                  Edit Dress / Outfit
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {videoTab === 'speed' && (() => {
           const activeCurve = selectedClip.speedCurve || 'linear';

@@ -466,6 +466,27 @@ export class TimelineAudioEngine {
         filter.Q.value = 1.6;
         source.connect(filter);
         filter.connect(gain);
+      } else if (clip.voiceEffect === 'robot') {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 980;
+        filter.Q.value = 2.4;
+
+        const modGain = ctx.createGain();
+        modGain.gain.value = 0.65;
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 38;
+        const oscDepth = ctx.createGain();
+        oscDepth.gain.value = 0.45;
+        osc.connect(oscDepth);
+        oscDepth.connect(modGain.gain);
+        osc.start(startAt);
+        osc.stop(startAt + remainingDuration + 0.05);
+
+        source.connect(filter);
+        filter.connect(modGain);
+        modGain.connect(gain);
       } else if (clip.voiceEffect === 'echo') {
         const delayNode = ctx.createDelay();
         delayNode.delayTime.value = 0.24;
@@ -487,6 +508,64 @@ export class TimelineAudioEngine {
     }
 
     return exportStream;
+  }
+
+  public detectBeatTimes(media: MediaItem | undefined, totalSeconds: number): number[] {
+    const beats: number[] = [];
+    const buf = media ? this.bufferCache.get(media.id) : undefined;
+    if (buf && buf.numberOfChannels > 0) {
+      const ch = buf.getChannelData(0);
+      const sr = buf.sampleRate;
+      const winSize = Math.floor(sr * 0.08);
+      const energies: number[] = [];
+      for (let i = 0; i < ch.length; i += winSize) {
+        let sum = 0;
+        const end = Math.min(ch.length, i + winSize);
+        for (let j = i; j < end; j += 4) {
+          sum += ch[j] * ch[j];
+        }
+        energies.push(sum / Math.max(1, (end - i) / 4));
+      }
+      const avg = energies.reduce((a, b) => a + b, 0) / Math.max(1, energies.length);
+      let lastBeat = -1;
+      for (let idx = 1; idx < energies.length - 1; idx++) {
+        const t = (idx * winSize) / sr;
+        if (
+          energies[idx] > avg * 1.35 &&
+          energies[idx] >= energies[idx - 1] &&
+          energies[idx] >= energies[idx + 1] &&
+          t - lastBeat >= 0.42
+        ) {
+          beats.push(Number(t.toFixed(2)));
+          lastBeat = t;
+        }
+      }
+    }
+
+    if (beats.length >= 2) {
+      // Tile beats across totalSeconds if track loops
+      const loopLen = buf ? buf.duration : 16;
+      const out: number[] = [];
+      for (let offset = 0; offset < totalSeconds; offset += Math.max(1, loopLen)) {
+        for (const b of beats) {
+          const bt = Number((offset + b).toFixed(2));
+          if (bt > 0.35 && bt < totalSeconds - 0.3) out.push(bt);
+        }
+      }
+      if (out.length >= 2) return out;
+    }
+
+    // Fallback rhythmic grid based on waveform peaks or 0.75s tempo
+    const wf = media?.waveform || [];
+    const step = 0.75;
+    const out: number[] = [];
+    for (let t = step; t < totalSeconds - 0.35; t += step) {
+      const wfIdx = wf.length > 0 ? Math.floor((t / Math.max(1, totalSeconds)) * wf.length) % wf.length : 0;
+      if (wf.length === 0 || wf[wfIdx] >= 0.25 || out.length === 0 || t - out[out.length - 1] >= 1.2) {
+        out.push(Number(t.toFixed(2)));
+      }
+    }
+    return out;
   }
 
   public previewSoundOnce(media: MediaItem) {

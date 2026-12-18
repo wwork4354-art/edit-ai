@@ -67,10 +67,12 @@ export type MaskShape = 'none' | 'circle' | 'rectangle' | 'filmstrip' | 'splitH'
 
 export type SpeedCurvePreset = 'linear' | 'montage' | 'hero' | 'bullet' | 'jumpCut';
 
-export type VoiceEffectId = 'none' | 'deep' | 'chipmunk' | 'echo' | 'radio';
+export type VoiceEffectId = 'none' | 'deep' | 'chipmunk' | 'robot' | 'echo' | 'radio';
 
 export type SidebarTab =
   | 'media'
+  | 'templates'
+  | 'aitools'
   | 'audio'
   | 'text'
   | 'stickers'
@@ -141,6 +143,26 @@ export interface ChromaKeySettings {
   color: string; // hex color e.g. '#00FF00'
   similarity: number; // 0 to 100
   feather: number; // 0 to 100
+}
+
+export interface BgRemoverSettings {
+  enabled: boolean;
+  sensitivity: number; // 10 to 100
+  feather: number; // 0 to 100
+  replaceMode: 'transparent' | 'color' | 'blur';
+  replaceColor: string;
+}
+
+export interface ObjectEraserStroke {
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+  radius: number; // normalized 0.01..0.18
+}
+
+export interface ObjectRemoverSettings {
+  enabled: boolean;
+  mode: 'heal' | 'erase';
+  strokes: ObjectEraserStroke[];
 }
 
 export interface MaskSettings {
@@ -231,6 +253,8 @@ export interface TimelineClip {
   filterPreset: FilterPresetId;
   adjustments: ColorAdjustments;
   chromaKey?: ChromaKeySettings;
+  bgRemover?: BgRemoverSettings;
+  objectRemover?: ObjectRemoverSettings;
   mask?: MaskSettings;
   dressSwap?: DressSwapConfig;
   effect: VideoEffectId;
