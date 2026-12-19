@@ -54,6 +54,7 @@ import {
 import { audioEngine, extractAudioWaveform } from './utils/audioSynth';
 import { MediaCacheEntry, releaseRendererBuffers } from './utils/canvasRenderer';
 import { computeSmartAutoEnhance } from './utils/imageEnhance';
+import { AppLanguage, loadSavedLanguage, saveLanguage } from './utils/i18n';
 import {
   evaluateSpeedCurveMediaTime,
   getInstantSpeedAtTime,
@@ -117,6 +118,7 @@ export default function App() {
   const [showProfile, setShowProfile] = useState<boolean>(false);
   const [profile, setProfile] = useState<UserProfile>(() => loadSavedProfile());
   const [theme, setTheme] = useState<StudioTheme>(() => loadSavedTheme());
+  const [lang, setLang] = useState<AppLanguage>(() => loadSavedLanguage());
   const [fastMode, setFastMode] = useState<boolean>(() => detectDefaultFastMode());
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
@@ -127,6 +129,10 @@ export default function App() {
     applyThemeToDocument(theme);
     saveTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    saveLanguage(lang);
+  }, [lang]);
 
   useEffect(() => {
     saveProfile(profile);
@@ -1198,12 +1204,15 @@ export default function App() {
         aspectRatio={project.aspectRatio}
         fps={project.fps}
         lastSavedText={lastSavedText}
+        lang={lang}
+        onChangeLang={setLang}
       />
 
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
         <LeftSidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          lang={lang}
           mobileDrawerOpen={mobileDrawerOpen}
           onToggleMobileDrawer={(open) => {
             setMobileDrawerOpen(open);
@@ -1259,6 +1268,7 @@ export default function App() {
           selectedClipId={selectedClipId}
           masterMuted={masterMuted}
           fastMode={fastMode}
+          lang={lang}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -1281,6 +1291,7 @@ export default function App() {
         <InspectorPanel
           selectedClip={selectedClip}
           playheadTime={playheadTime}
+          lang={lang}
           aspectRatio={project.aspectRatio}
           fps={project.fps}
           bgColor={project.bgColor}
@@ -1325,6 +1336,7 @@ export default function App() {
         canRedo={historyFuture.length > 0}
         snapEnabled={snapEnabled}
         pixelsPerSecond={pixelsPerSecond}
+        lang={lang}
         onSeek={(t) => {
           setIsPlaying(false);
           setPlayheadTime(Math.max(0, t));
@@ -1377,6 +1389,7 @@ export default function App() {
         }
         onAddOutfitOverlay={handleAddOutfitOverlay}
         onImportFile={handleImportAndAddToMain}
+        lang={lang}
       />
 
       <MagicBrushModal
@@ -1400,6 +1413,8 @@ export default function App() {
         mediaItems={project.media}
         mediaCache={memoizedCache}
         totalDuration={totalDuration}
+        playheadTime={playheadTime}
+        lang={lang}
       />
 
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
@@ -1419,6 +1434,7 @@ export default function App() {
         clipsCount={project.clips.length}
         mediaCount={project.media.length}
         totalDuration={totalDuration}
+        lang={lang}
       />
 
       <OfflineIndicator />

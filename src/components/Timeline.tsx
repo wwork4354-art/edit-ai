@@ -26,6 +26,7 @@ import {
 import { MediaItem, TimelineClip, TrackType } from '../types/editor';
 import { formatTimecode } from '../utils/canvasRenderer';
 import { findKeyframeNearTime, getLocalTimeForClip } from '../utils/keyframes';
+import { AppLanguage, getTranslations } from '../utils/i18n';
 import { useRafThrottledCallback } from '../utils/perf';
 
 interface TimelineProps {
@@ -38,6 +39,7 @@ interface TimelineProps {
   canRedo: boolean;
   snapEnabled: boolean;
   pixelsPerSecond: number;
+  lang: AppLanguage;
   onSeek: (time: number) => void;
   onSelectClip: (clipId: string | null) => void;
   onUpdateClip: (clipId: string, patch: Partial<TimelineClip>, recordHistory?: boolean) => void;
@@ -122,6 +124,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   canRedo,
   snapEnabled,
   pixelsPerSecond,
+  lang,
   onSeek,
   onSelectClip,
   onUpdateClip,
@@ -139,6 +142,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onToggleKeyframe,
   onTapClip,
 }) => {
+  const tr = getTranslations(lang);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const [mutedTracks, setMutedTracks] = useState<Record<string, boolean>>({});
   const [headersExpanded, setHeadersExpanded] = useState<boolean>(false);
@@ -352,7 +356,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="px-2.5 py-1 rounded text-xs font-medium text-[#E2E4E9] hover:text-white hover:bg-[#26262F] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Scissors className="w-3.5 h-3.5 text-[#00E5D4]" />
-            <span>Split</span>
+            <span>{tr.split}</span>
           </button>
 
           <button
@@ -362,7 +366,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Duplicate</span>
+            <span className="hidden md:inline">{tr.duplicate}</span>
           </button>
 
           <button
@@ -372,7 +376,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
           >
             <Snowflake className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Freeze</span>
+            <span className="hidden lg:inline">{tr.freeze}</span>
           </button>
 
           <button
@@ -390,7 +394,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 activeKeyframeAtPlayhead ? 'fill-[#00E5D4] text-[#00E5D4]' : 'text-amber-400'
               }`}
             />
-            <span className="hidden lg:inline">Keyframe</span>
+            <span className="hidden lg:inline">{tr.keyframe}</span>
           </button>
 
           <button
@@ -404,7 +408,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="px-2 py-1 rounded text-xs font-semibold bg-[#00E5D4]/15 hover:bg-[#00E5D4]/25 text-[#00E5D4] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Edit Clip</span>
+            <span>{tr.editClip}</span>
           </button>
 
           <button
@@ -414,7 +418,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             className="px-2 py-1 rounded text-xs font-medium text-[#B8BCC8] hover:text-rose-400 hover:bg-[#26262F] disabled:opacity-30 disabled:pointer-events-none inline-flex items-center gap-1 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Delete</span>
+            <span className="hidden md:inline">{tr.deleteBtn}</span>
           </button>
         </div>
 
@@ -430,7 +434,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             }`}
           >
             <Magnet className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Snap</span>
+            <span className="hidden sm:inline">{tr.snap}</span>
           </button>
 
           <div className="w-px h-4 bg-[#2D2D37]" />

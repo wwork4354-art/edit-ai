@@ -59,11 +59,13 @@ import {
   VoiceEffectId,
 } from '../types/editor';
 import { audioEngine } from '../utils/audioSynth';
+import { AppLanguage, getTranslations } from '../utils/i18n';
 import { useRafThrottledCallback } from '../utils/perf';
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
+  lang: AppLanguage;
   mobileDrawerOpen?: boolean;
   onToggleMobileDrawer?: (open: boolean) => void;
   mediaItems: MediaItem[];
@@ -176,6 +178,7 @@ const SidebarSlider: React.FC<{
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   activeTab,
   onSelectTab,
+  lang,
   mobileDrawerOpen = false,
   onToggleMobileDrawer,
   mediaItems,
@@ -224,6 +227,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [captionStyleId, setCaptionStyleId] = useState<string>('karaoke-cyan');
   const [customCaptionInput, setCustomCaptionInput] = useState<string>('');
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const t = getTranslations(lang);
   const swipeStartYRef = useRef<number | null>(null);
 
   const flashStatus = (msg: string) => {
@@ -392,7 +396,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span className="text-[10px] font-medium leading-none whitespace-nowrap">{label}</span>
+              <span className="text-[10px] font-medium leading-none whitespace-nowrap">
+                {t.tabs[id] || label}
+              </span>
             </button>
           );
         })}
@@ -436,7 +442,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   ? 'AI Magic Studio (Offline)'
                   : activeTab === 'templates'
                     ? 'Viral Templates'
-                    : RAIL_TABS.find((t) => t.id === activeTab)?.label}
+                    : activeTab === 'dress'
+                      ? t.dressTitle
+                      : t.tabs[activeTab] || RAIL_TABS.find((tab) => tab.id === activeTab)?.label}
             </h2>
             <div className="flex items-center gap-1.5">
               {(activeTab === 'media' || activeTab === 'audio') && (

@@ -25,6 +25,7 @@ import {
   evaluateClipKeyframes,
   getLocalTimeForClip,
 } from '../utils/keyframes';
+import { AppLanguage, getTranslations } from '../utils/i18n';
 import { useRafThrottledCallback } from '../utils/perf';
 
 interface VideoPreviewProps {
@@ -35,6 +36,7 @@ interface VideoPreviewProps {
   totalDuration: number;
   isPlaying: boolean;
   fastMode: boolean;
+  lang: AppLanguage;
   aspectRatio: AspectRatio;
   fps: number;
   bgColor: string;
@@ -57,6 +59,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   totalDuration,
   isPlaying,
   fastMode,
+  lang,
   aspectRatio,
   fps,
   bgColor,
@@ -70,6 +73,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   onChangeAspectRatio,
   onToggleMasterMute,
 }) => {
+  const t = getTranslations(lang);
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -280,7 +284,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       {/* Top Preview Mini-Header */}
       <div className="h-8 sm:h-9 px-3 border-b border-[#22222A] flex items-center justify-between shrink-0 bg-[#151519]">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-medium text-[#8F94A3]">Player</span>
+          <span className="text-[11px] font-medium text-[#8F94A3]">{t.player}</span>
           {fastMode && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-300/90">
               <Zap className="w-2.5 h-2.5 fill-amber-300" />
@@ -299,7 +303,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
             }`}
           >
             <Grid className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Guides</span>
+            <span className="hidden sm:inline">{t.guides}</span>
           </button>
 
           <button

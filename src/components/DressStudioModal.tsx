@@ -3,6 +3,9 @@ import {
   Check,
   Download,
   Eraser,
+  Footprints,
+  Glasses,
+  HardHat,
   Paintbrush,
   Pipette,
   RotateCcw,
@@ -11,15 +14,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { DRESS_COLOR_PALETTE, OUTFIT_TEMPLATES } from '../data/presets';
+import { DRESS_COLOR_PALETTE, OUTFIT_TEMPLATES, OutfitOverlayTemplate } from '../data/presets';
 import { DressMaskStroke, DressSwapConfig, MediaItem, TimelineClip } from '../types/editor';
 import { MediaCacheEntry } from '../utils/canvasRenderer';
+import { AppLanguage, getTranslations } from '../utils/i18n';
 import { processPixelPipeline } from '../utils/imageEnhance';
 import { getOutfitOverlayDataUrl } from '../utils/outfitGraphics';
 
 interface DressStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
+  lang: AppLanguage;
   targetClip: TimelineClip | null;
   mediaItems: MediaItem[];
   mediaCache: Map<string, MediaCacheEntry>;
@@ -28,9 +33,22 @@ interface DressStudioModalProps {
   onImportFile: (file: File) => Promise<void>;
 }
 
+const ITEM_COLOR_SWATCHES = [
+  '#18181B',
+  '#F8FAFC',
+  '#DC2626',
+  '#1D4ED8',
+  '#047857',
+  '#D97706',
+  '#7C3AED',
+  '#DB2777',
+  '#00E5D4',
+];
+
 export const DressStudioModal: React.FC<DressStudioModalProps> = ({
   isOpen,
   onClose,
+  lang,
   targetClip,
   mediaItems,
   mediaCache,
@@ -38,7 +56,10 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
   onAddOutfitOverlay,
   onImportFile,
 }) => {
-  const [mode, setMode] = useState<'recolor' | 'overlay'>('recolor');
+  const t = getTranslations(lang);
+  const [mode, setMode] = useState<'recolor' | 'overlay'>('overlay');
+  const [itemCategory, setItemCategory] = useState<'all' | OutfitOverlayTemplate['kind']>('all');
+  const [customItemColor, setCustomItemColor] = useState<string>('');
   const [tool, setTool] = useState<'brush' | 'eraser' | 'eyedropper'>('brush');
   const [brushSize, setBrushSize] = useState<number>(0.055);
   const [targetHex, setTargetHex] = useState<string>('#7F1D1D');
@@ -241,27 +262,22 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
     a.click();
   };
 
+  const filteredTemplates =
+    itemCategory === 'all'
+      ? OUTFIT_TEMPLATES
+      : OUTFIT_TEMPLATES.filter((tpl) => tpl.kind === itemCategory);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-5xl h-[86vh] bg-[#18181D] border border-[#2F2F3B] rounded-xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-4">
+      <div className="w-full max-w-5xl h-[90vh] sm:h-[86vh] bg-[#18181D] border border-[#2F2F3B] rounded-xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="h-12 px-5 border-b border-[#272732] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <Shirt className="w-4 h-4 text-[#00E5D4]" />
-            <h3 className="text-sm font-semibold text-white">
-              Dress & Outfit Changer Studio
+        <div className="px-3 sm:px-5 py-2.5 border-b border-[#272732] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <Shirt className="w-4 h-4 text-[#00E5D4] shrink-0" />
+            <h3 className="text-xs sm:text-sm font-semibold text-white">
+              {t.dressTitle}
             </h3>
             <div className="flex items-center gap-1 bg-[#121216] p-0.5 rounded-md border border-[#2A2A34]">
-              <button
-                onClick={() => setMode('recolor')}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  mode === 'recolor'
-                    ? 'bg-[#00E5D4] text-[#0A1114] font-bold'
-                    : 'text-[#9CA1B0] hover:text-white'
-                }`}
-              >
-                Paint & Recolor Dress
-              </button>
               <button
                 onClick={() => setMode('overlay')}
                 className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
@@ -270,7 +286,17 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
                     : 'text-[#9CA1B0] hover:text-white'
                 }`}
               >
-                Virtual Outfit Cutouts
+                {t.virtualMode}
+              </button>
+              <button
+                onClick={() => setMode('recolor')}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                  mode === 'recolor'
+                    ? 'bg-[#00E5D4] text-[#0A1114] font-bold'
+                    : 'text-[#9CA1B0] hover:text-white'
+                }`}
+              >
+                {t.recolorMode}
               </button>
             </div>
           </div>
@@ -285,10 +311,11 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
             />
             <button
               onClick={() => fileRef.current?.click()}
-              className="px-3 py-1.5 rounded bg-[#25252F] hover:bg-[#30303D] text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 rounded bg-[#25252F] hover:bg-[#30303D] text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-[#00E5D4]" />
-              Upload Photo / Video
+              <span className="hidden sm:inline">{t.uploadPhotoVideo}</span>
+              <span className="sm:hidden">Upload</span>
             </button>
             <button
               onClick={onClose}
@@ -300,7 +327,7 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
           {mode === 'recolor' ? (
             <>
               {/* Interactive Mask & Preview Stage */}
@@ -370,7 +397,7 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
               </div>
 
               {/* Right Controls */}
-              <div className="w-80 bg-[#1B1B21] border-l border-[#272732] flex flex-col overflow-hidden shrink-0">
+              <div className="w-full md:w-80 bg-[#1B1B21] border-t md:border-t-0 md:border-l border-[#272732] flex flex-col overflow-hidden shrink-0 max-h-[42vh] md:max-h-none">
                 <div className="flex-1 overflow-y-auto p-4 space-y-5">
                   {/* Brush Size */}
                   <div className="space-y-1.5">
@@ -502,16 +529,16 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
               </div>
             </>
           ) : (
-            /* VIRTUAL OUTFIT CUTOUTS MODE */
-            <div className="flex-1 p-6 overflow-y-auto bg-[#121216]">
-              <div className="max-w-3xl mx-auto space-y-5">
-                <div className="flex items-center justify-between">
+            /* VIRTUAL DRESS, SHOES, CAP & GLASSES MODE */
+            <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121216]">
+              <div className="max-w-4xl mx-auto space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="text-sm font-semibold text-white">
-                      Virtual Outfit Overlays (Works on Photos & Videos)
+                      {t.virtualMode}
                     </h4>
                     <p className="text-xs text-[#8F94A3] mt-0.5">
-                      Add any tailored outfit or upload your own transparent PNG dress to position & resize directly on the video canvas.
+                      Tap any Dress, Shoes, Cap or Glasses — then drag, resize & rotate directly on your photo or video.
                     </p>
                   </div>
                   <input
@@ -523,36 +550,105 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
                   />
                   <button
                     onClick={() => customOutfitRef.current?.click()}
-                    className="px-3.5 py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="px-3.5 py-2 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] text-[#0A1114] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    Upload Dress PNG
+                    Upload Custom PNG
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                  {OUTFIT_TEMPLATES.map((tpl) => {
-                    const url = getOutfitOverlayDataUrl(tpl);
+                {/* Category Filter Tabs + Custom Item Color */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#262630]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: t.all, Icon: Sparkles },
+                        { id: 'dress', label: t.dress, Icon: Shirt },
+                        { id: 'shoes', label: t.shoes, Icon: Footprints },
+                        { id: 'cap', label: t.cap, Icon: HardHat },
+                        { id: 'glasses', label: t.glasses, Icon: Glasses },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = itemCategory === id;
+                      return (
+                        <button
+                          key={id}
+                          onClick={() => setItemCategory(id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#00E5D4] text-[#0A1114] font-bold'
+                              : 'bg-[#1D1D25] text-[#B8BCC8] hover:text-white border border-[#2C2C38]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Color Swatch Recolor for All Items */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-[#8F94A3]">{t.itemColor}:</span>
+                    <button
+                      type="button"
+                      onClick={() => setCustomItemColor('')}
+                      className={`px-2 py-1 rounded text-[10px] font-medium cursor-pointer border ${
+                        !customItemColor
+                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                          : 'bg-[#1D1D25] border-[#2C2C38] text-[#9CA1B0]'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    {ITEM_COLOR_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setCustomItemColor(hex)}
+                        title={hex}
+                        style={{ backgroundColor: hex }}
+                        className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 ${
+                          customItemColor.toLowerCase() === hex.toLowerCase()
+                            ? 'border-[#00E5D4] ring-2 ring-[#00E5D4]/40'
+                            : 'border-white/25'
+                        }`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={customItemColor || '#00E5D4'}
+                      onChange={(e) => setCustomItemColor(e.target.value)}
+                      title="Pick any color"
+                      className="w-6 h-6 rounded bg-transparent border border-[#383846] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {filteredTemplates.map((tpl) => {
+                    const url = getOutfitOverlayDataUrl(tpl, customItemColor || undefined);
                     return (
                       <button
-                        key={tpl.id}
+                        key={`${tpl.id}-${customItemColor}`}
                         onClick={() => {
                           onAddOutfitOverlay(tpl.name, url);
                           onClose();
                         }}
-                        className="group p-4 rounded-xl bg-[#1B1B22] border border-[#2D2D38] hover:border-[#00E5D4] transition-colors flex flex-col items-center text-center cursor-pointer"
+                        className="group p-3.5 rounded-xl bg-[#1B1B22] border border-[#2D2D38] hover:border-[#00E5D4] transition-colors flex flex-col items-center text-center cursor-pointer"
                       >
-                        <div className="w-32 h-36 flex items-center justify-center mb-3">
+                        <div className="w-28 h-28 flex items-center justify-center mb-2.5">
                           <img
                             src={url}
                             alt={tpl.name}
                             className="max-w-full max-h-full object-contain group-hover:scale-105 transition-transform"
                           />
                         </div>
-                        <span className="text-xs font-semibold text-white">{tpl.name}</span>
-                        <span className="text-[11px] text-[#8F94A3] mt-0.5 inline-flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-[#00E5D4]" />
-                          {tpl.category} · Add to Overlay
+                        <span className="text-xs font-semibold text-white leading-snug">
+                          {tpl.name}
+                        </span>
+                        <span className="text-[10px] text-[#8F94A3] mt-1 inline-flex items-center gap-1">
+                          {tpl.category} · {t.addToOverlay}
                         </span>
                       </button>
                     );

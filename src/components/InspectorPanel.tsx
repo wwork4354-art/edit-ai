@@ -49,6 +49,7 @@ import {
   sortKeyframes,
   toggleKeyframeAtTime,
 } from '../utils/keyframes';
+import { AppLanguage, getTranslations } from '../utils/i18n';
 import { useRafThrottledCallback } from '../utils/perf';
 
 interface InspectorPanelProps {
@@ -57,6 +58,7 @@ interface InspectorPanelProps {
   aspectRatio: AspectRatio;
   fps: 24 | 30 | 60;
   bgColor: string;
+  lang: AppLanguage;
   requestedTab?: InspectorTab | null;
   onClearRequestedTab?: () => void;
   mobileOpen?: boolean;
@@ -367,6 +369,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   aspectRatio,
   fps,
   bgColor,
+  lang,
   requestedTab,
   onClearRequestedTab,
   mobileOpen = false,
@@ -382,6 +385,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenDressStudio,
   onOpenMagicBrush,
 }) => {
+  const t = getTranslations(lang);
   const [videoTab, setVideoTab] = useState<InspectorTab>('basic');
 
   useEffect(() => {
@@ -1054,7 +1058,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 : 'border-transparent text-[#8F94A3] hover:text-white'
             }`}
           >
-            {tab === 'animation' ? 'Anim' : tab}
+            {t.inspectorTabs[tab] || tab}
           </button>
         ))}
       </div>

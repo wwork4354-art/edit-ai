@@ -188,17 +188,43 @@ export interface OutfitOverlayTemplate {
   id: string;
   name: string;
   category: string;
+  kind: 'dress' | 'shoes' | 'cap' | 'glasses';
   primaryColor: string;
   accentColor: string;
 }
 
 export const OUTFIT_TEMPLATES: OutfitOverlayTemplate[] = [
-  { id: 'outfit-tuxedo', name: 'Classic Black Tuxedo', category: 'Formal', primaryColor: '#16161B', accentColor: '#F8FAFC' },
-  { id: 'outfit-sherwani', name: 'Royal Gold Sherwani', category: 'Ethnic', primaryColor: '#1F1B18', accentColor: '#EAB308' },
-  { id: 'outfit-gown', name: 'Crimson Evening Dress', category: 'Party', primaryColor: '#B91C1C', accentColor: '#FCA5A5' },
-  { id: 'outfit-denim', name: 'Street Denim Jacket', category: 'Casual', primaryColor: '#1D4ED8', accentColor: '#93C5FD' },
-  { id: 'outfit-hoodie', name: 'Minimalist Hoodie', category: 'Street', primaryColor: '#27272A', accentColor: '#00E5D4' },
-  { id: 'outfit-kurta', name: 'Emerald Festive Kurta', category: 'Ethnic', primaryColor: '#047857', accentColor: '#FDE68A' },
+  // DRESS / OUTFITS
+  { id: 'outfit-tuxedo', name: 'Classic Black Tuxedo', category: 'Formal', kind: 'dress', primaryColor: '#16161B', accentColor: '#F8FAFC' },
+  { id: 'outfit-sherwani', name: 'Royal Gold Sherwani', category: 'Ethnic', kind: 'dress', primaryColor: '#1F1B18', accentColor: '#EAB308' },
+  { id: 'outfit-gown', name: 'Crimson Evening Dress', category: 'Party', kind: 'dress', primaryColor: '#B91C1C', accentColor: '#FCA5A5' },
+  { id: 'outfit-denim', name: 'Street Denim Jacket', category: 'Casual', kind: 'dress', primaryColor: '#1D4ED8', accentColor: '#93C5FD' },
+  { id: 'outfit-hoodie', name: 'Minimalist Hoodie', category: 'Street', kind: 'dress', primaryColor: '#27272A', accentColor: '#00E5D4' },
+  { id: 'outfit-kurta', name: 'Emerald Festive Kurta', category: 'Ethnic', kind: 'dress', primaryColor: '#047857', accentColor: '#FDE68A' },
+
+  // SHOES
+  { id: 'shoes-white-sneaker', name: 'White Street Sneakers', category: 'Casual', kind: 'shoes', primaryColor: '#F8FAFC', accentColor: '#00E5D4' },
+  { id: 'shoes-red-hightop', name: 'Crimson High-Tops', category: 'Street', kind: 'shoes', primaryColor: '#DC2626', accentColor: '#FFFFFF' },
+  { id: 'shoes-formal-oxford', name: 'Black Formal Oxfords', category: 'Formal', kind: 'shoes', primaryColor: '#18181B', accentColor: '#52525B' },
+  { id: 'shoes-gold-khussa', name: 'Royal Gold Khussa', category: 'Ethnic', kind: 'shoes', primaryColor: '#92400E', accentColor: '#FACC15' },
+  { id: 'shoes-blue-runner', name: 'Navy Pro Runners', category: 'Sport', kind: 'shoes', primaryColor: '#1D4ED8', accentColor: '#38BDF8' },
+  { id: 'shoes-brown-boot', name: 'Leather Chelsea Boots', category: 'Winter', kind: 'shoes', primaryColor: '#78350F', accentColor: '#D97706' },
+
+  // CAPS / HATS
+  { id: 'cap-black-baseball', name: 'Black Classic Cap', category: 'Street', kind: 'cap', primaryColor: '#18181B', accentColor: '#00E5D4' },
+  { id: 'cap-red-snapback', name: 'Red Urban Snapback', category: 'Hip-Hop', kind: 'cap', primaryColor: '#DC2626', accentColor: '#F8FAFC' },
+  { id: 'cap-navy-dad', name: 'Navy Casual Cap', category: 'Casual', kind: 'cap', primaryColor: '#1E3A8A', accentColor: '#FDE047' },
+  { id: 'cap-fedora', name: 'Vintage Fedora Hat', category: 'Classic', kind: 'cap', primaryColor: '#3F3F46', accentColor: '#D97706' },
+  { id: 'cap-beanie', name: 'Charcoal Knit Beanie', category: 'Winter', kind: 'cap', primaryColor: '#27272A', accentColor: '#A1A1AA' },
+  { id: 'cap-bucket', name: 'Emerald Bucket Hat', category: 'Summer', kind: 'cap', primaryColor: '#065F46', accentColor: '#6EE7B7' },
+
+  // GLASSES / SUNGLASSES
+  { id: 'glasses-aviator', name: 'Gold Aviator Shades', category: 'Classic', kind: 'glasses', primaryColor: '#EAB308', accentColor: '#0F172A' },
+  { id: 'glasses-wayfarer', name: 'Black Wayfarer Shades', category: 'Street', kind: 'glasses', primaryColor: '#111827', accentColor: '#1E293B' },
+  { id: 'glasses-round', name: 'Round Retro Frames', category: 'Vintage', kind: 'glasses', primaryColor: '#B45309', accentColor: '#1F2937' },
+  { id: 'glasses-clear', name: 'Transparent Clear Frame', category: 'Modern', kind: 'glasses', primaryColor: '#E2E8F0', accentColor: '#94A3B8' },
+  { id: 'glasses-neon', name: 'Cyber Neon Visor', category: 'Futuristic', kind: 'glasses', primaryColor: '#00E5D4', accentColor: '#06B6D4' },
+  { id: 'glasses-rose', name: 'Rose Tint Shades', category: 'Party', kind: 'glasses', primaryColor: '#F43F5E', accentColor: '#FB7185' },
 ];
 
 export const TEXT_TEMPLATES: {
