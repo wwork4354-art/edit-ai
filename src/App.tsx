@@ -6,6 +6,12 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MagicBrushModal } from './components/MagicBrushModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import {
+  loadSavedProfile,
+  ProfileModal,
+  saveProfile,
+  UserProfile,
+} from './components/ProfileModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ThemeModal } from './components/ThemeModal';
 import { Timeline } from './components/Timeline';
@@ -108,6 +114,8 @@ export default function App() {
   const [showMagicBrush, setShowMagicBrush] = useState<boolean>(false);
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<InspectorTab | null>(null);
   const [showThemes, setShowThemes] = useState<boolean>(false);
+  const [showProfile, setShowProfile] = useState<boolean>(false);
+  const [profile, setProfile] = useState<UserProfile>(() => loadSavedProfile());
   const [theme, setTheme] = useState<StudioTheme>(() => loadSavedTheme());
   const [fastMode, setFastMode] = useState<boolean>(() => detectDefaultFastMode());
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -119,6 +127,10 @@ export default function App() {
     applyThemeToDocument(theme);
     saveTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    saveProfile(profile);
+  }, [profile]);
 
   const fastModeRef = useRef<boolean>(fastMode);
   useEffect(() => {
@@ -1173,6 +1185,8 @@ export default function App() {
         }}
         onOpenShortcuts={() => setShowShortcuts(true)}
         onOpenThemes={() => setShowThemes(true)}
+        onOpenProfile={() => setShowProfile(true)}
+        profile={profile}
         fastMode={fastMode}
         onToggleFastMode={() => {
           setFastMode((prev) => {
@@ -1395,6 +1409,16 @@ export default function App() {
         onClose={() => setShowThemes(false)}
         theme={theme}
         onChangeTheme={setTheme}
+      />
+
+      <ProfileModal
+        isOpen={showProfile}
+        onClose={() => setShowProfile(false)}
+        profile={profile}
+        onSaveProfile={setProfile}
+        clipsCount={project.clips.length}
+        mediaCount={project.media.length}
+        totalDuration={totalDuration}
       />
 
       <OfflineIndicator />

@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { UserProfile } from './ProfileModal';
 
 interface TopBarProps {
   projectName: string;
@@ -19,6 +20,8 @@ interface TopBarProps {
   onOpenExport: () => void;
   onOpenShortcuts: () => void;
   onOpenThemes: () => void;
+  onOpenProfile: () => void;
+  profile: UserProfile;
   fastMode: boolean;
   onToggleFastMode: () => void;
   aspectRatio: string;
@@ -34,6 +37,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenExport,
   onOpenShortcuts,
   onOpenThemes,
+  onOpenProfile,
+  profile,
   fastMode,
   onToggleFastMode,
   aspectRatio,
@@ -168,6 +173,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <Download className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>Export</span>
+        </button>
+
+        <button
+          onClick={onOpenProfile}
+          title={`${profile.name} — Open Profile`}
+          aria-label={`Open profile for ${profile.name}`}
+          className="inline-flex items-center gap-1.5 pl-0.5 pr-0.5 xl:pr-2.5 py-0.5 rounded-full bg-[#22222A] hover:bg-[#2C2C36] border border-[#32323E] hover:border-[#00E5D4] transition-colors shrink-0 cursor-pointer"
+        >
+          <img
+            src={profile.avatarUrl}
+            alt={profile.name}
+            className="w-7 h-7 rounded-full object-cover object-top shrink-0"
+          />
+          <span className="hidden xl:inline text-xs font-medium text-[#F1F3F5] max-w-[120px] truncate">
+            {profile.name}
+          </span>
         </button>
       </div>
     </header>
