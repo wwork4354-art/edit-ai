@@ -646,6 +646,88 @@ export default function App() {
     setSelectedClipId(clipId);
   };
 
+  const handleAddTextBehindPerson = () => {
+    const clipId = `text-bg-${Date.now()}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType: 'text',
+        name: 'CLIP CUT',
+        startTime: Number(playheadTime.toFixed(2)),
+        duration: 4.0,
+        sourceDuration: 60,
+        y: -0.06,
+        behindSubject: true,
+        textData: {
+          content: 'CLIP CUT',
+          fontFamily: 'Bebas Neue',
+          fontSize: 104,
+          fontWeight: 400,
+          color: '#FFFFFF',
+          bgColor: '#000000',
+          bgOpacity: 0,
+          strokeColor: '#00E5D4',
+          strokeWidth: 0,
+          align: 'center',
+          shadow: true,
+          animation: 'pop',
+          letterSpacing: 8,
+        },
+      }),
+    ]);
+    setSelectedClipId(clipId);
+    setMobileDrawerOpen(false);
+    setMobileInspectorOpen(true);
+  };
+
+  const handleAddAdjustmentLayer = () => {
+    const clipId = `adj-${Date.now()}`;
+    commitClipsChange((prev) => [
+      ...prev,
+      createBaseClip({
+        id: clipId,
+        trackType: 'adjustment',
+        name: 'Color Grade',
+        startTime: Number(playheadTime.toFixed(2)),
+        duration: 4.5,
+        sourceDuration: 60,
+        opacity: 1,
+        adjustments: {
+          ...DEFAULT_ADJUSTMENTS,
+          exposure: 4,
+          contrast: 12,
+          saturation: 10,
+          vignette: 18,
+        },
+        effect: 'none',
+        effectIntensity: 65,
+      }),
+    ]);
+    setSelectedClipId(clipId);
+    setMobileDrawerOpen(false);
+    setMobileInspectorOpen(true);
+  };
+
+  const handleQuickPlayAndAddSfx = (mediaId: string) => {
+    const item =
+      project.media.find((m) => m.id === mediaId) ||
+      BUILTIN_AUDIO.find((m) => m.id === mediaId);
+    if (!item) return;
+    audioEngine.previewSoundOnce(item);
+    handleAddMediaClip(item, 'audio');
+  };
+
+  const handleUpdateEffectIntensity = (val: number) => {
+    const sel = project.clips.find((c) => c.id === selectedClipId);
+    const target =
+      sel && (sel.trackType === 'video' || sel.trackType === 'overlay' || sel.trackType === 'adjustment')
+        ? sel
+        : findTargetVisualClip();
+    if (!target) return;
+    handleUpdateClip(target.id, { effectIntensity: val });
+  };
+
   const handleAddStickerClip = (name: string, data: StickerData) => {
     const clipId = `sticker-${Date.now()}`;
     commitClipsChange((prev) => [
@@ -1269,7 +1351,12 @@ export default function App() {
           onApplyVoiceEffect={handleApplyVoiceEffect}
           activeFilterId={activeVisualClip?.filterPreset}
           activeEffectId={activeVisualClip?.effect}
+          activeEffectIntensity={activeVisualClip?.effectIntensity ?? 65}
           activeTransitionId={selectedClip?.transitionIn?.type}
+          onAddAdjustmentLayer={handleAddAdjustmentLayer}
+          onAddTextBehindPerson={handleAddTextBehindPerson}
+          onUpdateEffectIntensity={handleUpdateEffectIntensity}
+          onQuickPlayAndAddSfx={handleQuickPlayAndAddSfx}
         />
 
         <VideoPreview
@@ -1340,6 +1427,7 @@ export default function App() {
             setIsPlaying(false);
             setShowMagicBrush(true);
           }}
+          onAddAdjustmentLayer={handleAddAdjustmentLayer}
         />
       </main>
 

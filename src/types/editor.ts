@@ -1,6 +1,6 @@
 export type MediaType = 'video' | 'image' | 'audio';
 
-export type TrackType = 'text' | 'sticker' | 'overlay' | 'video' | 'audio';
+export type TrackType = 'text' | 'sticker' | 'overlay' | 'adjustment' | 'video' | 'audio';
 
 export type AspectRatio =
   | '16:9'
@@ -28,6 +28,10 @@ export type FilterPresetId =
 
 export type VideoEffectId =
   | 'none'
+  | 'motionBlur'
+  | 'actionShake'
+  | 'neonGlow'
+  | 'cinemaBars'
   | 'vignette'
   | 'grain'
   | 'glitch'
@@ -65,7 +69,12 @@ export type TextAnimationType = 'none' | 'fade' | 'pop' | 'slideUp' | 'typewrite
 
 export type MaskShape = 'none' | 'circle' | 'rectangle' | 'filmstrip' | 'splitH' | 'splitV';
 
-export type SpeedCurvePreset = 'linear' | 'montage' | 'hero' | 'bullet' | 'jumpCut';
+export type SpeedCurvePreset = 'linear' | 'custom' | 'montage' | 'hero' | 'bullet' | 'jumpCut';
+
+export interface SpeedCurvePoint {
+  t: number; // 0..1 normalized timeline time
+  s: number; // speed multiplier 0.1..10
+}
 
 export type VoiceEffectId = 'none' | 'deep' | 'chipmunk' | 'robot' | 'echo' | 'radio';
 
@@ -101,6 +110,7 @@ export type SynthPresetId =
   | 'sfx-whoosh'
   | 'sfx-pop'
   | 'sfx-bass'
+  | 'sfx-riser'
   | 'sfx-shutter'
   | 'sfx-vinyl'
   | 'sfx-chime';
@@ -126,6 +136,7 @@ export interface ColorAdjustments {
   brightness: number; // -100 to 100
   contrast: number; // -100 to 100
   saturation: number; // -100 to 100
+  exposure: number; // -100 to 100
   temperature: number; // -100 to 100
   blur: number; // 0 to 20
   vignette: number; // 0 to 100
@@ -210,7 +221,7 @@ export interface StickerData {
   accentColor?: string;
 }
 
-export type KeyframeEasing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
+export type KeyframeEasing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'loop';
 
 export interface ClipKeyframe {
   id: string;
@@ -236,6 +247,8 @@ export interface TimelineClip {
   muted: boolean;
   speed: number;
   speedCurve?: SpeedCurvePreset;
+  customSpeedCurve?: SpeedCurvePoint[];
+  smoothSlowMo?: boolean;
   motionBlur?: boolean;
   motionBlurAmount?: number; // 10 to 100
   reversed?: boolean;
@@ -258,6 +271,7 @@ export interface TimelineClip {
   mask?: MaskSettings;
   dressSwap?: DressSwapConfig;
   effect: VideoEffectId;
+  effectIntensity?: number; // 0 to 100
   animation: AnimationType;
   transitionIn?: {
     type: TransitionType;
@@ -266,6 +280,7 @@ export interface TimelineClip {
   keyframes?: ClipKeyframe[];
   textData?: TextData;
   stickerData?: StickerData;
+  behindSubject?: boolean; // for Text Behind Person layer mode
 }
 
 export interface ProjectState {

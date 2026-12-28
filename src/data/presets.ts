@@ -12,6 +12,7 @@ import {
 
 export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   brightness: 0,
+  exposure: 0,
   contrast: 0,
   saturation: 0,
   temperature: 0,
@@ -145,6 +146,10 @@ export const ENHANCE_PRESETS: {
 
 export const EFFECT_PRESETS: { id: VideoEffectId; name: string; desc: string }[] = [
   { id: 'none', name: 'None', desc: 'Clean original signal' },
+  { id: 'motionBlur', name: 'Motion Blur', desc: 'Viral optical shutter drag blur' },
+  { id: 'actionShake', name: 'Action Shake / Pump', desc: 'Beat-synced zoom pump & shake' },
+  { id: 'neonGlow', name: 'Neon Glow', desc: 'Electric cyan-purple edge bloom' },
+  { id: 'cinemaBars', name: 'Cinema Bars', desc: 'Filmstrip letterbox widescreen bars' },
   { id: 'vignette', name: 'Dark Vignette', desc: 'Soft cinema corner falloff' },
   { id: 'grain', name: '35mm Grain', desc: 'Analog film grain texture' },
   { id: 'glitch', name: 'Digital Glitch', desc: 'RGB horizontal scan shift' },
@@ -678,6 +683,19 @@ export const BUILTIN_AUDIO: MediaItem[] = [
     tags: ['magic', 'sparkle', 'chime', 'shine', 'dress', 'reveal', 'sfx'],
     waveform: makeWaveform(4.1, 24, true),
   },
+  {
+    id: 'audio-riser',
+    name: 'Cinematic Riser',
+    artist: 'SFX Pack',
+    type: 'audio',
+    url: 'synth://sfx-riser',
+    duration: 2.6,
+    isBuiltIn: true,
+    synthPreset: 'sfx-riser',
+    category: 'Sound FX',
+    tags: ['riser', 'build', 'tension', 'cinematic', 'sfx'],
+    waveform: makeWaveform(3.4, 30, true),
+  },
 ];
 
 export function createBaseClip(
@@ -696,6 +714,7 @@ export function createBaseClip(
     muted: false,
     speed: 1,
     speedCurve: 'linear',
+    smoothSlowMo: false,
     reversed: false,
     voiceEffect: 'none',
     fadeIn: 0,
@@ -713,6 +732,7 @@ export function createBaseClip(
     chromaKey: { enabled: false, color: '#00FF00', similarity: 35, feather: 15 },
     mask: { shape: 'none', feather: 6, invert: false },
     effect: 'none',
+    effectIntensity: 65,
     animation: 'none',
     ...partial,
   };

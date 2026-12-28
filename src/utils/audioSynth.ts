@@ -6,6 +6,7 @@ export function generateSynthBuffer(ctx: BaseAudioContext, preset: SynthPresetId
   if (preset === 'sfx-whoosh') duration = 1.2;
   if (preset === 'sfx-pop') duration = 0.6;
   if (preset === 'sfx-bass') duration = 1.8;
+  if (preset === 'sfx-riser') duration = 2.6;
   if (preset === 'sfx-shutter') duration = 0.5;
   if (preset === 'sfx-vinyl') duration = 4.0;
   if (preset === 'sfx-chime') duration = 1.5;
@@ -251,6 +252,18 @@ export function generateSynthBuffer(ctx: BaseAudioContext, preset: SynthPresetId
       const s = Math.tanh(Math.sin(2 * Math.PI * freq * t) * 2.2) * Math.exp(-t * 2.2) * 0.55;
       left[i] = s;
       right[i] = s;
+    }
+  } else if (preset === 'sfx-riser') {
+    for (let i = 0; i < length; i++) {
+      const t = i / sampleRate;
+      const prog = t / duration;
+      const freq = 90 + Math.pow(prog, 2.2) * 980;
+      const tone = Math.sin(2 * Math.PI * freq * t) * 0.28 + Math.sin(2 * Math.PI * freq * 1.5 * t) * 0.1;
+      const air = (Math.random() * 2 - 1) * 0.22 * prog;
+      const env = Math.pow(prog, 1.7) * (prog > 0.96 ? (1 - prog) / 0.04 : 1);
+      const s = (tone + air) * env * 0.85;
+      left[i] = s;
+      right[i] = s * (0.9 + 0.1 * Math.sin(t * 14));
     }
   } else if (preset === 'sfx-shutter') {
     for (let i = 0; i < length; i++) {

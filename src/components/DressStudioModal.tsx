@@ -145,6 +145,7 @@ export const DressStudioModal: React.FC<DressStudioModalProps> = ({
         h,
         {
           brightness: 0,
+          exposure: 0,
           contrast: 0,
           saturation: 0,
           temperature: 0,

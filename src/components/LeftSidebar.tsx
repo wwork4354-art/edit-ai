@@ -101,7 +101,12 @@ interface LeftSidebarProps {
   onApplyVoiceEffect: (effect: VoiceEffectId) => void;
   activeFilterId?: FilterPresetId;
   activeEffectId?: VideoEffectId;
+  activeEffectIntensity?: number;
   activeTransitionId?: TransitionType;
+  onAddAdjustmentLayer?: () => void;
+  onAddTextBehindPerson?: () => void;
+  onUpdateEffectIntensity?: (val: number) => void;
+  onQuickPlayAndAddSfx?: (mediaId: string) => void;
 }
 
 const RAIL_TABS: { id: SidebarTab; label: string; Icon: React.FC<{ className?: string }> }[] = [
@@ -210,7 +215,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onApplyVoiceEffect,
   activeFilterId = 'none',
   activeEffectId = 'none',
+  activeEffectIntensity = 65,
   activeTransitionId = 'none',
+  onAddAdjustmentLayer,
+  onAddTextBehindPerson,
+  onUpdateEffectIntensity,
+  onQuickPlayAndAddSfx,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'stock' | 'local'>('all');
@@ -972,6 +982,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 })}
               </div>
 
+              {onQuickPlayAndAddSfx && (
+                <div className="space-y-1.5 p-2 rounded-lg bg-[#141418] border border-[#282834]">
+                  <span className="text-[10px] font-semibold text-[#9CA1B0] block">
+                    Instant Action SFX (Preview & Add)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'audio-whoosh', label: 'Whoosh' },
+                      { id: 'audio-bass', label: 'Boom / Hit' },
+                      { id: 'audio-riser', label: 'Riser' },
+                    ].map((sfx) => (
+                      <button
+                        key={sfx.id}
+                        type="button"
+                        onClick={() => onQuickPlayAndAddSfx(sfx.id)}
+                        className="py-1.5 px-1.5 rounded bg-[#22222C] hover:bg-[#00E5D4] border border-[#323242] hover:border-[#00E5D4] text-[10px] font-semibold text-white hover:text-[#0A1114] transition-colors cursor-pointer"
+                      >
+                        {sfx.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-1 p-0.5 bg-[#131317] rounded-md">
                 {(['all', 'Songs', 'Sound FX'] as const).map((f) => (
                   <button
@@ -1119,6 +1153,24 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <p className="text-[11px] text-[#858A99]">
                 Click any style to add an editable text or karaoke caption at the playhead.
               </p>
+              {onAddTextBehindPerson && (
+                <button
+                  type="button"
+                  onClick={onAddTextBehindPerson}
+                  className="w-full p-2.5 rounded-lg bg-[#2D1B4E]/90 hover:bg-[#3A2264] border border-violet-400/60 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-violet-100 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-violet-300" />
+                      Text Behind Person
+                    </div>
+                    <p className="text-[10px] text-violet-200/75 mt-0.5">
+                      1-click depth sandwich (BG + Text + Subject)
+                    </p>
+                  </div>
+                  <Plus className="w-4 h-4 text-violet-200 shrink-0" />
+                </button>
+              )}
               <div className="grid grid-cols-1 gap-2">
                 {TEXT_TEMPLATES.map((tpl) => (
                   <button
@@ -1186,6 +1238,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <p className="text-[11px] text-[#858A99]">
                 Applies to the selected clip or current video clip under playhead.
               </p>
+              {onUpdateEffectIntensity && activeEffectId !== 'none' && (
+                <div className="p-2.5 rounded-lg bg-[#141418] border border-[#282834]">
+                  <SidebarSlider
+                    label="Effect Intensity"
+                    value={activeEffectIntensity}
+                    min={0}
+                    max={100}
+                    onChange={onUpdateEffectIntensity}
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 {EFFECT_PRESETS.map((ef) => {
                   const active = activeEffectId === ef.id;
@@ -1250,6 +1313,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <p className="text-[11px] text-[#858A99]">
                 Instant color grading presets for the active video or overlay clip.
               </p>
+              {onAddAdjustmentLayer && (
+                <button
+                  type="button"
+                  onClick={onAddAdjustmentLayer}
+                  className="w-full py-2 rounded-md bg-[#2D1B4E]/90 hover:bg-[#3A2264] border border-violet-400/60 text-violet-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-violet-300" />
+                  Add Adjustment Layer
+                </button>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 {FILTER_PRESETS.map((fp) => {
                   const active = activeFilterId === fp.id;
@@ -1293,6 +1366,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <Wand2 className="w-4 h-4" />
                 Open Pro Enhance Studio
               </button>
+              {onAddAdjustmentLayer && (
+                <button
+                  type="button"
+                  onClick={onAddAdjustmentLayer}
+                  className="w-full py-2 rounded-md bg-[#2D1B4E]/90 hover:bg-[#3A2264] border border-violet-400/60 text-violet-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-violet-300" />
+                  Add Adjustment Layer
+                </button>
+              )}
 
               <p className="text-[11px] text-[#858A99]">
                 1-Click HD Sharpen, Clarity, Low-Light Boost & Skin Retouch presets for your active clip:

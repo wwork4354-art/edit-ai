@@ -14,6 +14,7 @@ import {
   ScissorsLineDashed,
   Shirt,
   Sliders,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserX,
@@ -25,6 +26,7 @@ import {
 import {
   ASPECT_RATIOS,
   DEFAULT_ADJUSTMENTS,
+  EFFECT_PRESETS,
   FILTER_PRESETS,
   TRANSITION_PRESETS,
 } from '../data/presets';
@@ -34,18 +36,22 @@ import {
   InspectorTab,
   KeyframeEasing,
   MaskShape,
+  SpeedCurvePoint,
   SpeedCurvePreset,
   TextAnimationType,
   TimelineClip,
   TransitionType,
+  VideoEffectId,
   VoiceEffectId,
 } from '../types/editor';
 import {
+  applyEasing,
   applyTransformPatch,
   evaluateClipKeyframes,
   findKeyframeNearTime,
   getLocalTimeForClip,
   getSpeedCurvePoints,
+  resolveSpeedCurvePoints,
   sortKeyframes,
   toggleKeyframeAtTime,
 } from '../utils/keyframes';
@@ -73,6 +79,7 @@ interface InspectorPanelProps {
   onOpenEnhanceStudio: () => void;
   onOpenDressStudio: () => void;
   onOpenMagicBrush: () => void;
+  onAddAdjustmentLayer?: () => void;
 }
 
 interface SliderRowProps {
@@ -179,6 +186,201 @@ interface KeyframeControlsProps {
   onSeek: (time: number) => void;
 }
 
+const EASING_OPTIONS: { id: KeyframeEasing; label: string }[] = [
+  { id: 'linear', label: 'Linear' },
+  { id: 'easeIn', label: 'Ease In' },
+  { id: 'easeOut', label: 'Ease Out' },
+  { id: 'easeInOut', label: 'In-Out' },
+  { id: 'loop', label: 'Loop' },
+];
+
+const EasingCurvePicker: React.FC<{
+  value: KeyframeEasing;
+  onSelect: (easing: KeyframeEasing) => void;
+}> = ({ value, onSelect }) => {
+  const buildPath = (easing: KeyframeEasing) => {
+    const pts: string[] = [];
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const y = applyEasing(t, easing);
+      const px = 3 + t * 24;
+      const py = 18 - y * 14;
+      pts.push(`${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`);
+    }
+    return pts.join(' ');
+  };
+
+  return (
+    <div className="grid grid-cols-5 gap-1">
+      {EASING_OPTIONS.map((opt) => {
+        const active = value === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => onSelect(opt.id)}
+            className={`py-1.5 px-0.5 rounded border flex flex-col items-center gap-0.5 transition-colors cursor-pointer ${
+              active
+                ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                : 'bg-[#16161C] border-[#2C2C38] text-[#9CA1B0] hover:border-[#424252] hover:text-white'
+            }`}
+          >
+            <svg viewBox="0 0 30 22" className="w-7 h-4">
+              <path
+                d={buildPath(opt.id)}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="text-[9px] font-medium leading-none">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+// Logarithmic mapping so 0.1x..10x feels evenly balanced on the curve graph
+const SPEED_MIN_LOG = Math.log10(0.1);
+const SPEED_MAX_LOG = Math.log10(10);
+function speedToNormY(s: number): number {
+  const clamped = Math.max(0.1, Math.min(10, s));
+  return (Math.log10(clamped) - SPEED_MIN_LOG) / (SPEED_MAX_LOG - SPEED_MIN_LOG);
+}
+function normYToSpeed(ny: number): number {
+  const clamped = Math.max(0, Math.min(1, ny));
+  const raw = Math.pow(10, SPEED_MIN_LOG + clamped * (SPEED_MAX_LOG - SPEED_MIN_LOG));
+  return Math.max(0.1, Math.min(10, Number(raw.toFixed(2))));
+}
+
+const SpeedCurveEditor: React.FC<{
+  points: SpeedCurvePoint[];
+  onChangePoints: (next: SpeedCurvePoint[]) => void;
+}> = ({ points, onChangePoints }) => {
+  const svgRef = React.useRef<SVGSVGElement>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const svgW = 236;
+  const svgH = 104;
+  const padX = 12;
+  const padY = 12;
+
+  const toX = (t: number) => padX + t * (svgW - padX * 2);
+  const toY = (s: number) => svgH - padY - speedToNormY(s) * (svgH - padY * 2);
+
+  const sortedPts = [...points].sort((a, b) => a.t - b.t);
+  const pathD = sortedPts
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.t).toFixed(1)} ${toY(p.s).toFixed(1)}`)
+    .join(' ');
+  const fillD = `${pathD} L ${toX(sortedPts[sortedPts.length - 1]?.t ?? 1).toFixed(1)} ${svgH - padY} L ${toX(sortedPts[0]?.t ?? 0).toFixed(1)} ${svgH - padY} Z`;
+
+  const updatePointFromPointer = (clientX: number, clientY: number, idx: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const xPx = ((clientX - rect.left) / Math.max(1, rect.width)) * svgW;
+    const yPx = ((clientY - rect.top) / Math.max(1, rect.height)) * svgH;
+
+    const normY = 1 - (yPx - padY) / (svgH - padY * 2);
+    const nextSpeed = normYToSpeed(normY);
+
+    let nextT = sortedPts[idx].t;
+    if (idx > 0 && idx < sortedPts.length - 1) {
+      const rawT = (xPx - padX) / (svgW - padX * 2);
+      const minT = sortedPts[idx - 1].t + 0.06;
+      const maxT = sortedPts[idx + 1].t - 0.06;
+      nextT = Math.max(minT, Math.min(maxT, Number(rawT.toFixed(3))));
+    }
+
+    const next = sortedPts.map((pt, i) => (i === idx ? { t: nextT, s: nextSpeed } : pt));
+    onChangePoints(next);
+  };
+
+  return (
+    <div className="p-2 rounded-lg bg-[#141418] border border-[#2A2A36] space-y-1.5">
+      <div className="flex items-center justify-between text-[9px] text-[#858A99] font-mono">
+        <span>Drag points · 0.1x – 10x</span>
+        {dragIdx !== null && sortedPts[dragIdx] ? (
+          <span className="text-[#00E5D4] font-semibold">
+            {sortedPts[dragIdx].s.toFixed(2)}x @ {Math.round(sortedPts[dragIdx].t * 100)}%
+          </span>
+        ) : (
+          <span>1.0x center</span>
+        )}
+      </div>
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        className="w-full h-24 touch-none select-none overflow-visible"
+        onPointerMove={(e) => {
+          if (dragIdx === null) return;
+          updatePointFromPointer(e.clientX, e.clientY, dragIdx);
+        }}
+        onPointerUp={() => setDragIdx(null)}
+        onPointerCancel={() => setDragIdx(null)}
+        onPointerLeave={() => setDragIdx(null)}
+      >
+        {[0.25, 1, 4].map((refSpd) => (
+          <g key={refSpd}>
+            <line
+              x1={padX}
+              y1={toY(refSpd)}
+              x2={svgW - padX}
+              y2={toY(refSpd)}
+              stroke={refSpd === 1 ? '#3F4354' : '#252630'}
+              strokeDasharray={refSpd === 1 ? '3 3' : '2 4'}
+              strokeWidth="1"
+            />
+            <text
+              x={svgW - padX + 2}
+              y={toY(refSpd) + 3}
+              fill="#6E7382"
+              fontSize="7"
+              fontFamily="monospace"
+            >
+              {refSpd}x
+            </text>
+          </g>
+        ))}
+
+        <path d={fillD} fill="rgba(0, 229, 212, 0.10)" />
+        <path
+          d={pathD}
+          fill="none"
+          stroke="#00E5D4"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {sortedPts.map((p, idx) => {
+          const isDragging = dragIdx === idx;
+          return (
+            <circle
+              key={idx}
+              cx={toX(p.t)}
+              cy={toY(p.s)}
+              r={isDragging ? 6.5 : 5}
+              fill={isDragging ? '#00E5D4' : '#FFFFFF'}
+              stroke="#00E5D4"
+              strokeWidth="2"
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                (e.target as Element).setPointerCapture?.(e.pointerId);
+                setDragIdx(idx);
+              }}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
+};
+
 const KeyframeControls: React.FC<KeyframeControlsProps> = ({
   clip,
   playheadTime,
@@ -241,24 +443,23 @@ const KeyframeControls: React.FC<KeyframeControlsProps> = ({
         </div>
       </div>
 
-      {activeKf && (
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2A2A35]">
-          <span className="text-[10px] text-[#9CA1B0]">Curve Easing</span>
-          <select
-            value={activeKf.easing || 'easeInOut'}
-            onChange={(e) => {
-              const easing = e.target.value as KeyframeEasing;
+      {kfs.length > 0 && (
+        <div className="pt-1.5 border-t border-[#2A2A35] space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] text-[#9CA1B0]">
+              {activeKf ? 'Keyframe Easing Curve' : 'Apply Easing to All Keyframes'}
+            </span>
+          </div>
+          <EasingCurvePicker
+            value={activeKf?.easing || kfs[kfs.length - 1]?.easing || 'easeInOut'}
+            onSelect={(easing) => {
               onUpdateClip(clip.id, {
-                keyframes: kfs.map((kf) => (kf.id === activeKf.id ? { ...kf, easing } : kf)),
+                keyframes: activeKf
+                  ? kfs.map((kf) => (kf.id === activeKf.id ? { ...kf, easing } : kf))
+                  : kfs.map((kf) => ({ ...kf, easing })),
               });
             }}
-            className="bg-[#16161C] border border-[#343442] rounded px-2 py-0.5 text-[10px] text-white outline-none"
-          >
-            <option value="linear">Linear</option>
-            <option value="easeIn">Ease In</option>
-            <option value="easeOut">Ease Out</option>
-            <option value="easeInOut">Ease In-Out</option>
-          </select>
+          />
         </div>
       )}
 
@@ -384,9 +585,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenEnhanceStudio,
   onOpenDressStudio,
   onOpenMagicBrush,
+  onAddAdjustmentLayer,
 }) => {
   const t = getTranslations(lang);
   const [videoTab, setVideoTab] = useState<InspectorTab>('basic');
+  const [speedMode, setSpeedMode] = useState<'normal' | 'curve'>('normal');
 
   useEffect(() => {
     if (requestedTab) {
@@ -502,6 +705,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <Layers className="w-3.5 h-3.5 text-[#00E5D4]" />
                 Mask
               </button>
+              {onAddAdjustmentLayer && (
+                <button
+                  onClick={onAddAdjustmentLayer}
+                  className="col-span-2 py-2 px-2.5 rounded-md bg-[#2D1B4E]/80 hover:bg-[#3A2264] border border-violet-400/50 text-[11px] font-semibold text-violet-100 flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-violet-300" />
+                  + Add Adjustment Layer
+                </button>
+              )}
             </div>
           </div>
 
@@ -699,6 +911,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 className="accent-[#00E5D4]"
               />
             </label>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateClip(selectedClip.id, { behindSubject: !selectedClip.behindSubject })
+              }
+              className={`w-full py-2 px-2.5 rounded-md border text-[11px] font-semibold flex items-center justify-between transition-colors cursor-pointer ${
+                selectedClip.behindSubject
+                  ? 'bg-violet-500/20 border-violet-400 text-violet-200'
+                  : 'bg-[#22222A] border-[#32323E] text-[#D6D8DF] hover:border-violet-400/60'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-violet-300" />
+                Text Behind Person
+              </span>
+              <span className="text-[10px] font-mono">
+                {selectedClip.behindSubject ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
 
           <div className="pt-2 border-t border-[#26262E] space-y-3">
@@ -997,6 +1228,136 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   }`}
                 >
                   {vf.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </MobileInspectorShell>
+    );
+  }
+
+  // ADJUSTMENT LAYER INSPECTOR
+  if (selectedClip.trackType === 'adjustment') {
+    const adjLayer = selectedClip.adjustments;
+    const updateAdjLayer = (patch: Partial<typeof adjLayer>) => {
+      onUpdateClip(selectedClip.id, {
+        adjustments: { ...adjLayer, ...patch },
+      });
+    };
+    return (
+      <MobileInspectorShell mobileOpen={mobileOpen} onCloseMobile={onCloseMobile}>
+        <div className="h-9 lg:h-10 px-3.5 border-b border-[#26262E] flex items-center justify-between shrink-0">
+          <h2 className="text-xs font-semibold text-violet-300 inline-flex items-center gap-1.5 truncate pr-2">
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            Adjustment Layer
+          </h2>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => onDeleteClip(selectedClip.id)}
+              title="Delete Adjustment Layer"
+              className="p-1 rounded text-[#8F94A3] hover:text-rose-400 hover:bg-[#26262E] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            {onCloseMobile && (
+              <button
+                onClick={onCloseMobile}
+                className="lg:hidden p-1 rounded text-[#8F94A3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <p className="text-[10px] text-[#9CA1B0]">
+            Applies color grading and viral effects across all clips underneath this layer.
+          </p>
+
+          <SliderRow
+            label="Layer Opacity"
+            value={Math.round(selectedClip.opacity * 100)}
+            min={0}
+            max={100}
+            unit="%"
+            onChange={(val) => onUpdateClip(selectedClip.id, { opacity: val / 100 })}
+          />
+
+          <div className="flex items-center justify-between pt-1 border-t border-[#26262E]">
+            <span className="text-[11px] font-semibold text-[#C8CCD6]">Global Color Grading</span>
+            <button
+              onClick={() =>
+                onUpdateClip(selectedClip.id, {
+                  filterPreset: 'none',
+                  adjustments: { ...DEFAULT_ADJUSTMENTS },
+                  effect: 'none',
+                })
+              }
+              className="text-[11px] text-violet-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+          </div>
+
+          <SliderRow label="Exposure" value={adjLayer.exposure ?? 0} min={-100} max={100} onChange={(val) => updateAdjLayer({ exposure: val })} />
+          <SliderRow label="Brightness" value={adjLayer.brightness} min={-60} max={60} onChange={(val) => updateAdjLayer({ brightness: val })} />
+          <SliderRow label="Contrast" value={adjLayer.contrast} min={-60} max={80} onChange={(val) => updateAdjLayer({ contrast: val })} />
+          <SliderRow label="Saturation" value={adjLayer.saturation} min={-100} max={100} onChange={(val) => updateAdjLayer({ saturation: val })} />
+          <SliderRow label="Shadows" value={adjLayer.shadows} min={-100} max={100} onChange={(val) => updateAdjLayer({ shadows: val })} />
+          <SliderRow label="Highlights" value={adjLayer.highlights} min={-100} max={100} onChange={(val) => updateAdjLayer({ highlights: val })} />
+          <SliderRow label="Temperature" value={adjLayer.temperature} min={-60} max={60} onChange={(val) => updateAdjLayer({ temperature: val })} />
+          <SliderRow label="Sharpen" value={adjLayer.sharpen} min={0} max={100} onChange={(val) => updateAdjLayer({ sharpen: val })} />
+          <SliderRow label="Vignette" value={adjLayer.vignette} min={0} max={100} onChange={(val) => updateAdjLayer({ vignette: val })} />
+
+          <div className="pt-2 border-t border-[#26262E] space-y-2">
+            <label className="text-[11px] text-[#9CA1B0] block">Global Effect</label>
+            <select
+              value={selectedClip.effect}
+              onChange={(e) =>
+                onUpdateClip(selectedClip.id, { effect: e.target.value as VideoEffectId })
+              }
+              className="w-full bg-[#22222A] border border-[#32323E] rounded px-2.5 py-1.5 text-xs text-white outline-none"
+            >
+              {EFFECT_PRESETS.map((ef) => (
+                <option key={ef.id} value={ef.id}>
+                  {ef.name}
+                </option>
+              ))}
+            </select>
+            {selectedClip.effect !== 'none' && (
+              <SliderRow
+                label="Effect Intensity"
+                value={selectedClip.effectIntensity ?? 65}
+                min={0}
+                max={100}
+                unit="%"
+                onChange={(val) => onUpdateClip(selectedClip.id, { effectIntensity: val })}
+              />
+            )}
+          </div>
+
+          <div className="pt-2 border-t border-[#26262E]">
+            <span className="text-[11px] text-[#9CA1B0] block mb-2">Filter Presets</span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {FILTER_PRESETS.map((fp) => (
+                <button
+                  key={fp.id}
+                  onClick={() =>
+                    onUpdateClip(selectedClip.id, {
+                      filterPreset: fp.id,
+                      adjustments: { ...DEFAULT_ADJUSTMENTS, ...fp.adjustments },
+                    })
+                  }
+                  className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
+                    selectedClip.filterPreset === fp.id
+                      ? 'bg-violet-500/20 border-violet-400 text-violet-200'
+                      : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                  }`}
+                >
+                  {fp.name}
                 </button>
               ))}
             </div>
@@ -1374,6 +1735,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               onChange={(val) => updateAdj({ shadows: val })}
             />
             <SliderRow
+              label="Exposure"
+              value={adj.exposure ?? 0}
+              min={-100}
+              max={100}
+              onChange={(val) => updateAdj({ exposure: val })}
+            />
+            <SliderRow
               label="Brightness"
               value={adj.brightness}
               min={-60}
@@ -1432,6 +1800,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ))}
               </div>
             </div>
+            {onAddAdjustmentLayer && (
+              <button
+                type="button"
+                onClick={onAddAdjustmentLayer}
+                className="w-full py-2 rounded-md bg-[#2D1B4E]/80 hover:bg-[#3A2264] border border-violet-400/50 text-violet-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-violet-300" />
+                + Add Adjustment Layer
+              </button>
+            )}
           </>
         )}
 
@@ -1655,110 +2033,144 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         {videoTab === 'speed' && (() => {
           const activeCurve = selectedClip.speedCurve || 'linear';
-          const curvePts = getSpeedCurvePoints(activeCurve);
-          const svgW = 220;
-          const svgH = 66;
-          const pad = 8;
-          const toX = (t: number) => pad + t * (svgW - pad * 2);
-          const toY = (s: number) => svgH - pad - ((Math.min(2.6, Math.max(0.25, s)) - 0.25) / 2.35) * (svgH - pad * 2);
-          const pathD = curvePts
-            .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.t).toFixed(1)} ${toY(p.s).toFixed(1)}`)
-            .join(' ');
+          const curvePts = resolveSpeedCurvePoints(selectedClip);
           const mbEnabled = Boolean(selectedClip.motionBlur);
           const mbAmount = selectedClip.motionBlurAmount ?? 55;
+          const slowMoSmooth = Boolean(selectedClip.smoothSlowMo);
 
           return (
             <>
-              <div className="space-y-2">
-                <label className="text-[11px] font-medium text-[#9CA1B0] block">Playback Speed</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[0.5, 0.75, 1, 1.5, 2, 3].map((spd) => (
-                    <button
-                      key={spd}
-                      onClick={() => onUpdateClip(selectedClip.id, { speed: spd })}
-                      className={`py-1.5 rounded border text-xs font-mono tabular-nums cursor-pointer ${
-                        selectedClip.speed === spd
-                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
-                          : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
-                      }`}
-                    >
-                      {spd}x
-                    </button>
-                  ))}
-                </div>
+              {/* Normal vs Curve toggle */}
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#131317] border border-[#282834]">
+                <button
+                  type="button"
+                  onClick={() => setSpeedMode('normal')}
+                  className={`py-1.5 text-[11px] font-semibold rounded cursor-pointer transition-colors ${
+                    speedMode === 'normal'
+                      ? 'bg-[#00E5D4] text-[#0A1114]'
+                      : 'text-[#9CA1B0] hover:text-white'
+                  }`}
+                >
+                  Normal (0.1–10x)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSpeedMode('curve')}
+                  className={`py-1.5 text-[11px] font-semibold rounded cursor-pointer transition-colors ${
+                    speedMode === 'curve'
+                      ? 'bg-[#00E5D4] text-[#0A1114]'
+                      : 'text-[#9CA1B0] hover:text-white'
+                  }`}
+                >
+                  Speed Curve
+                </button>
               </div>
 
-              <SliderRow
-                label="Custom Speed"
-                value={selectedClip.speed}
-                min={0.25}
-                max={4}
-                step={0.05}
-                unit="x"
-                onChange={(val) => onUpdateClip(selectedClip.id, { speed: val })}
-              />
+              {speedMode === 'normal' ? (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-[11px] font-medium text-[#9CA1B0] block">Playback Speed</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[0.25, 0.5, 1, 2, 5, 10].map((spd) => (
+                        <button
+                          key={spd}
+                          onClick={() =>
+                            onUpdateClip(selectedClip.id, { speed: spd, speedCurve: 'linear' })
+                          }
+                          className={`py-1.5 rounded border text-xs font-mono tabular-nums cursor-pointer ${
+                            selectedClip.speed === spd && activeCurve === 'linear'
+                              ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                              : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                          }`}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              {/* Speed Curve Presets + Live Curve Graph */}
-              <div className="space-y-2 pt-2 border-t border-[#26262E]">
-                <label className="text-[11px] font-semibold text-[#C8CCD6] block">Speed Curve</label>
-                <div className="p-2 rounded-lg bg-[#141418] border border-[#272732]">
-                  <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-16 overflow-visible">
-                    <line
-                      x1={pad}
-                      y1={toY(1)}
-                      x2={svgW - pad}
-                      y2={toY(1)}
-                      stroke="#343442"
-                      strokeDasharray="3 3"
-                      strokeWidth="1"
-                    />
-                    <path
-                      d={pathD}
-                      fill="none"
-                      stroke="#00E5D4"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    {curvePts.map((p, idx) => (
-                      <circle
-                        key={idx}
-                        cx={toX(p.t)}
-                        cy={toY(p.s)}
-                        r="3"
-                        fill="#FFFFFF"
-                        stroke="#00E5D4"
-                        strokeWidth="1.5"
-                      />
+                  <SliderRow
+                    label="Speed Multiplier"
+                    value={selectedClip.speed}
+                    min={0.1}
+                    max={10}
+                    step={0.1}
+                    unit="x"
+                    onChange={(val) =>
+                      onUpdateClip(selectedClip.id, { speed: val, speedCurve: 'linear' })
+                    }
+                  />
+                </>
+              ) : (
+                <div className="space-y-2.5">
+                  <SpeedCurveEditor
+                    points={curvePts}
+                    onChangePoints={(nextPts) =>
+                      onUpdateClip(selectedClip.id, {
+                        speedCurve: 'custom',
+                        customSpeedCurve: nextPts,
+                      })
+                    }
+                  />
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'custom', label: 'Custom', speed: selectedClip.speed || 1 },
+                        { id: 'montage', label: 'Montage', speed: 1.25 },
+                        { id: 'hero', label: 'Hero', speed: 1 },
+                        { id: 'bullet', label: 'Bullet', speed: 0.9 },
+                        { id: 'jumpCut', label: 'Jump Cut', speed: 1.4 },
+                        { id: 'linear', label: 'Reset', speed: 1 },
+                      ] as { id: SpeedCurvePreset; label: string; speed: number }[]
+                    ).map((sc) => (
+                      <button
+                        key={sc.id}
+                        onClick={() => {
+                          if (sc.id === 'custom') {
+                            onUpdateClip(selectedClip.id, {
+                              speedCurve: 'custom',
+                              customSpeedCurve:
+                                selectedClip.customSpeedCurve || getSpeedCurvePoints('custom'),
+                            });
+                          } else {
+                            onUpdateClip(selectedClip.id, {
+                              speedCurve: sc.id,
+                              speed: sc.speed,
+                              customSpeedCurve:
+                                sc.id === 'linear' ? undefined : getSpeedCurvePoints(sc.id),
+                            });
+                          }
+                        }}
+                        className={`py-1.5 px-1.5 rounded border text-[10px] font-medium cursor-pointer ${
+                          activeCurve === sc.id
+                            ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
+                            : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
+                        }`}
+                      >
+                        {sc.label}
+                      </button>
                     ))}
-                  </svg>
+                  </div>
                 </div>
+              )}
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { id: 'linear', label: 'Linear', speed: 1 },
-                      { id: 'hero', label: 'Hero', speed: 1 },
-                      { id: 'montage', label: 'Montage', speed: 1.25 },
-                      { id: 'bullet', label: 'Bullet', speed: 0.9 },
-                      { id: 'jumpCut', label: 'Jump Cut', speed: 1.4 },
-                    ] as { id: SpeedCurvePreset; label: string; speed: number }[]
-                  ).map((sc) => (
-                    <button
-                      key={sc.id}
-                      onClick={() =>
-                        onUpdateClip(selectedClip.id, { speedCurve: sc.id, speed: sc.speed })
-                      }
-                      className={`py-1.5 px-2 rounded border text-[11px] font-medium cursor-pointer ${
-                        activeCurve === sc.id
-                          ? 'bg-[#00E5D4]/15 border-[#00E5D4] text-[#00E5D4]'
-                          : 'bg-[#22222A] border-[#2E2E38] text-[#C8CCD6]'
-                      }`}
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
-                </div>
+              {/* Smooth Slow-Mo (Optical Flow) */}
+              <div className="p-2.5 rounded-lg bg-[#202028] border border-[#2D2D38]">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Smooth Slow-Mo</div>
+                    <div className="text-[10px] text-[#858A99]">Optical Flow frame blending</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={slowMoSmooth}
+                    onChange={(e) =>
+                      onUpdateClip(selectedClip.id, { smoothSlowMo: e.target.checked })
+                    }
+                    className="accent-[#00E5D4] w-4 h-4"
+                  />
+                </label>
               </div>
 
               {/* Optical Motion Blur */}
@@ -1857,6 +2269,48 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ))}
               </div>
             </div>
+
+            <div className="pt-3 border-t border-[#26262E] space-y-2">
+              <label className="text-[11px] font-medium text-[#9CA1B0] block">
+                Keyframe Easing Curve
+              </label>
+              <EasingCurvePicker
+                value={
+                  findKeyframeNearTime(selectedClip, localTime)?.easing ||
+                  selectedClip.keyframes?.[selectedClip.keyframes.length - 1]?.easing ||
+                  'easeInOut'
+                }
+                onSelect={(easing) => {
+                  const kfs = selectedClip.keyframes || [];
+                  if (kfs.length === 0) {
+                    const res = toggleKeyframeAtTime(selectedClip, localTime);
+                    onUpdateClip(selectedClip.id, {
+                      keyframes: res.keyframes.map((kf) => ({ ...kf, easing })),
+                    });
+                    return;
+                  }
+                  const near = findKeyframeNearTime(selectedClip, localTime);
+                  onUpdateClip(selectedClip.id, {
+                    keyframes: near
+                      ? kfs.map((kf) => (kf.id === near.id ? { ...kf, easing } : kf))
+                      : kfs.map((kf) => ({ ...kf, easing })),
+                  });
+                }}
+              />
+            </div>
+
+            {selectedClip.effect !== 'none' && (
+              <div className="pt-3 border-t border-[#26262E] space-y-2">
+                <SliderRow
+                  label={`Effect Intensity (${selectedClip.effect})`}
+                  value={selectedClip.effectIntensity ?? 65}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  onChange={(val) => onUpdateClip(selectedClip.id, { effectIntensity: val })}
+                />
+              </div>
+            )}
 
             {selectedClip.trackType === 'video' && (
               <div className="pt-3 border-t border-[#26262E] space-y-2">

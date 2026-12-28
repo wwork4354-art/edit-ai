@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { DownloadCloud, Laptop, Share, Smartphone, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { BrandLogo } from './BrandLogo';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -24,7 +25,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={handleClick}
-        title="Install ClipCut Edit AI as a standalone app (Chrome, Android, iOS, Desktop)"
+        title="Install ClipCut as a standalone app (Chrome, Android, iOS, Desktop)"
         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium border border-[#2E2E38] bg-[#22222A] hover:border-[#00E5D4] text-[#E2E4E9] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <DownloadCloud className="w-3.5 h-3.5 text-[#00E5D4]" />
@@ -36,12 +37,8 @@ export const PWAInstallButton: React.FC = () => {
           <div className="w-full max-w-md bg-[#1A1A20] border border-[#2F2F3A] rounded-xl shadow-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#282832] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <img
-                  src="/logo.png"
-                  alt="ClipCut Edit AI"
-                  className="w-5 h-5 rounded object-cover shrink-0"
-                />
-                <h3 className="text-sm font-semibold text-white">Install ClipCut Edit AI</h3>
+                <BrandLogo className="w-6 h-6 shrink-0" title="ClipCut" />
+                <h3 className="text-sm font-semibold text-white">Install ClipCut</h3>
               </div>
               <button
                 type="button"
@@ -54,7 +51,7 @@ export const PWAInstallButton: React.FC = () => {
 
             <div className="p-5 space-y-3 text-xs text-[#C8CCD6]">
               <p className="text-[#9CA1B0]">
-                Run <strong className="text-white">ClipCut Edit AI</strong> as a standalone desktop or mobile app with offline caching:
+                Run <strong className="text-white">ClipCut</strong> as a standalone desktop or mobile app with offline caching:
               </p>
 
               {isIOS ? (
@@ -76,7 +73,7 @@ export const PWAInstallButton: React.FC = () => {
                       Windows / Mac (Chrome or Edge)
                     </div>
                     <p className="text-[11px] leading-relaxed">
-                      Click the <strong>Install</strong> icon in Chrome&apos;s address bar, or open Chrome Menu <strong>(⋮) → Cast, save, and share → Install ClipCut Edit AI</strong>.
+                      Click the <strong>Install</strong> icon in Chrome&apos;s address bar, or open Chrome Menu <strong>(⋮) → Cast, save, and share → Install ClipCut</strong>.
                     </p>
                   </div>
 

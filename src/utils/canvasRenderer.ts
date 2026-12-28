@@ -43,6 +43,18 @@ function getMaskCanvases(w: number, h: number): { comp: HTMLCanvasElement; shape
   return { comp: maskCanvas, shape: maskShapeCanvas };
 }
 
+let adjCanvas: HTMLCanvasElement | null = null;
+function getAdjCanvas(w: number, h: number): HTMLCanvasElement {
+  if (!adjCanvas) {
+    adjCanvas = document.createElement('canvas');
+  }
+  if (adjCanvas.width !== w || adjCanvas.height !== h) {
+    adjCanvas.width = w;
+    adjCanvas.height = h;
+  }
+  return adjCanvas;
+}
+
 export function releaseRendererBuffers() {
   if (offscreenCanvas) {
     offscreenCanvas.width = 0;
@@ -59,10 +71,16 @@ export function releaseRendererBuffers() {
     maskShapeCanvas.height = 0;
     maskShapeCanvas = null;
   }
+  if (adjCanvas) {
+    adjCanvas.width = 0;
+    adjCanvas.height = 0;
+    adjCanvas = null;
+  }
 }
 
 function buildCssFilter(adj: ColorAdjustments, extraBlur = 0): string {
-  const b = 1 + adj.brightness / 100;
+  const expMul = Math.pow(2, (adj.exposure || 0) / 85);
+  const b = Math.max(0.05, (1 + adj.brightness / 100) * expMul);
   const c = 1 + adj.contrast / 100;
   const s = Math.max(0, 1 + adj.saturation / 100);
   const sepia = adj.temperature > 0 ? (adj.temperature / 100) * 0.45 : 0;
@@ -141,9 +159,15 @@ function computeClipAnimationTransform(
       break;
   }
 
+  const fxAmt = Math.max(0, Math.min(1, (clip.effectIntensity ?? 65) / 100));
   if (clip.effect === 'shake') {
-    offsetX += Math.sin(localTime * 22) * 0.014;
-    offsetY += Math.cos(localTime * 19) * 0.012;
+    offsetX += Math.sin(localTime * 22) * 0.018 * fxAmt;
+    offsetY += Math.cos(localTime * 19) * 0.015 * fxAmt;
+  } else if (clip.effect === 'actionShake') {
+    const beat = Math.pow(Math.abs(Math.sin(localTime * 6.5)), 4);
+    scaleMul *= 1 + beat * 0.14 * fxAmt;
+    offsetX += Math.sin(localTime * 32) * 0.024 * fxAmt * (0.3 + beat);
+    offsetY += Math.cos(localTime * 27) * 0.018 * fxAmt * (0.3 + beat);
   }
 
   return { scaleMul, offsetX, offsetY, alphaMul, rotOffset };
@@ -311,7 +335,8 @@ function drawMediaFit(
     ? buildFeatheredMaskedSource(finalDrawable, drawW, drawH, clip, fastMode)
     : finalDrawable;
 
-  const extraBlur = clip.effect === 'blur' ? 5 : 0;
+  const fxAmt = Math.max(0, Math.min(1, (clip.effectIntensity ?? 65) / 100));
+  const extraBlur = clip.effect === 'blur' ? 1.5 + 7 * fxAmt : 0;
   const cssFilterStr = buildCssFilter(clip.adjustments, extraBlur);
 
   const drawSinglePass = (
@@ -376,14 +401,18 @@ function drawMediaFit(
     ctx.restore();
   };
 
-  // Optional Optical Motion Blur shutter-drag passes
-  if (clip.motionBlur) {
+  // Optional Optical Motion Blur shutter-drag passes (via toggle or viral effect)
+  if (clip.motionBlur || clip.effect === 'motionBlur') {
     const dt = 0.045;
     const prevT = Math.max(0, localTime - dt);
     const prevKf = evaluateClipKeyframes(clip, prevT);
     const prevAnim = computeClipAnimationTransform(clip, prevT);
 
-    const strength = Math.max(0.15, Math.min(1, (clip.motionBlurAmount ?? 55) / 100));
+    const strengthRaw =
+      clip.effect === 'motionBlur' && !clip.motionBlur
+        ? clip.effectIntensity ?? 65
+        : clip.motionBlurAmount ?? clip.effectIntensity ?? 55;
+    const strength = Math.max(0.15, Math.min(1, strengthRaw / 100));
     const speedEnergy = Math.max(0, getInstantSpeedAtTime(clip, localTime) - 0.9);
     let vx = (kf.x + anim.offsetX) - (prevKf.x + prevAnim.offsetX);
     let vy = (kf.y + anim.offsetY) - (prevKf.y + prevAnim.offsetY);
@@ -393,7 +422,7 @@ function drawMediaFit(
     // If speed ramp or motion blur is enabled without big transform deltas, inject subtle shutter sweep
     const mag = Math.hypot(vx, vy) + Math.abs(vs) + Math.abs(vr) * 0.01;
     if (mag < 0.004) {
-      vx = 0.012 * (0.4 + speedEnergy * 0.5) * strength;
+      vx = 0.014 * (0.45 + speedEnergy * 0.5) * strength;
       vy = 0.003 * strength;
     }
 
@@ -405,9 +434,15 @@ function drawMediaFit(
         -vy * f,
         1 - vs * f * 0.85,
         -vr * f * 0.85,
-        alpha * (0.22 / steps) * (1 + strength)
+        alpha * (0.24 / steps) * (1 + strength)
       );
     }
+  }
+
+  // Smooth Slow-Mo (Optical Flow simulation via subtle frame-blend ghost when < 0.9x speed)
+  if (clip.smoothSlowMo && getInstantSpeedAtTime(clip, localTime) < 0.9) {
+    drawSinglePass(0.004, 0, 1.006, 0, alpha * 0.16);
+    drawSinglePass(-0.004, 0, 1.003, 0, alpha * 0.12);
   }
 
   // Primary sharp frame pass
@@ -424,7 +459,8 @@ function applyPostEffect(
   localTime: number,
   fastMode = false
 ) {
-  const vig = Math.max(clip.adjustments.vignette, clip.effect === 'vignette' ? 68 : 0);
+  const fxAmt = Math.max(0, Math.min(1, (clip.effectIntensity ?? 65) / 100));
+  const vig = Math.max(clip.adjustments.vignette, clip.effect === 'vignette' ? Math.round(35 + 65 * fxAmt) : 0);
   if (vig > 0) {
     ctx.save();
     const grad = ctx.createRadialGradient(w / 2, h / 2, w * 0.22, w / 2, h / 2, w * 0.72);
@@ -437,9 +473,9 @@ function applyPostEffect(
 
   if (clip.effect === 'grain') {
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillStyle = `rgba(255,255,255,${(0.03 + 0.08 * fxAmt).toFixed(3)})`;
     const seed = Math.floor(localTime * 24);
-    const grainCount = fastMode ? 60 : 160;
+    const grainCount = Math.round((fastMode ? 60 : 160) * (0.5 + 0.8 * fxAmt));
     for (let i = 0; i < grainCount; i++) {
       const rx = ((Math.sin(i * 12.9898 + seed) * 43758.5453) % 1 + 1) % 1;
       const ry = ((Math.sin(i * 78.233 + seed) * 19341.231) % 1 + 1) % 1;
@@ -450,12 +486,12 @@ function applyPostEffect(
 
   if (clip.effect === 'vhs') {
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    ctx.fillStyle = `rgba(0, 0, 0, ${(0.08 + 0.16 * fxAmt).toFixed(3)})`;
     for (let y = 0; y < h; y += 6) {
       ctx.fillRect(0, y, w, 2);
     }
     const barY = ((localTime * 140) % (h + 80)) - 40;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillStyle = `rgba(255, 255, 255, ${(0.05 + 0.09 * fxAmt).toFixed(3)})`;
     ctx.fillRect(0, barY, w, 18);
     ctx.restore();
   }
@@ -464,21 +500,21 @@ function applyPostEffect(
     ctx.save();
     const tick = Math.floor(localTime * 15);
     const sliceY = ((Math.sin(tick * 9.1) + 1) * 0.5) * h * 0.8;
-    const sliceH = 14 + (tick % 4) * 8;
-    ctx.fillStyle = 'rgba(0, 229, 212, 0.22)';
+    const sliceH = (10 + (tick % 4) * 8) * (0.6 + 0.7 * fxAmt);
+    ctx.fillStyle = `rgba(0, 229, 212, ${(0.12 + 0.24 * fxAmt).toFixed(3)})`;
     ctx.fillRect(0, sliceY, w, sliceH);
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
-    ctx.fillRect(14, sliceY + 4, w - 28, sliceH * 0.6);
+    ctx.fillStyle = `rgba(244, 63, 94, ${(0.12 + 0.24 * fxAmt).toFixed(3)})`;
+    ctx.fillRect(14 * fxAmt, sliceY + 4, w - 28 * fxAmt, sliceH * 0.6);
     ctx.restore();
   }
 
   if (clip.effect === 'chromatic') {
     ctx.save();
-    ctx.strokeStyle = 'rgba(0, 229, 212, 0.35)';
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = `rgba(0, 229, 212, ${(0.18 + 0.32 * fxAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(2, 9 * fxAmt);
     ctx.strokeRect(3, 3, w - 6, h - 6);
-    ctx.strokeStyle = 'rgba(255, 45, 85, 0.3)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = `rgba(255, 45, 85, ${(0.15 + 0.28 * fxAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(2, 6 * fxAmt);
     ctx.strokeRect(8, 8, w - 16, h - 16);
     ctx.restore();
   }
@@ -487,10 +523,53 @@ function applyPostEffect(
     const cycle = (localTime * 2.2) % 1;
     if (cycle < 0.16) {
       ctx.save();
-      ctx.fillStyle = `rgba(255,255,255,${(1 - cycle / 0.16) * 0.55})`;
+      ctx.fillStyle = `rgba(255,255,255,${(1 - cycle / 0.16) * (0.2 + 0.55 * fxAmt)})`;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
+  }
+
+  if (clip.effect === 'neonGlow') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const leftGrad = ctx.createRadialGradient(w * 0.08, h * 0.5, 0, w * 0.08, h * 0.5, w * 0.68);
+    leftGrad.addColorStop(0, `rgba(0, 229, 212, ${(0.42 * fxAmt).toFixed(3)})`);
+    leftGrad.addColorStop(1, 'rgba(0, 229, 212, 0)');
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const rightGrad = ctx.createRadialGradient(w * 0.92, h * 0.45, 0, w * 0.92, h * 0.45, w * 0.68);
+    rightGrad.addColorStop(0, `rgba(168, 85, 247, ${(0.46 * fxAmt).toFixed(3)})`);
+    rightGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = `rgba(0, 229, 212, ${(0.45 * fxAmt).toFixed(3)})`;
+    ctx.lineWidth = Math.max(2, 6 * fxAmt);
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.restore();
+  }
+
+  if (clip.effect === 'cinemaBars') {
+    ctx.save();
+    const barH = Math.round(h * (0.06 + 0.1 * fxAmt));
+    ctx.fillStyle = '#050507';
+    ctx.fillRect(0, 0, w, barH);
+    ctx.fillRect(0, h - barH, w, barH);
+
+    // Subtle filmstrip sprocket ticks
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    const holeW = Math.max(8, Math.round(w * 0.016));
+    const holeH = Math.max(4, Math.round(barH * 0.24));
+    const step = holeW * 2.2;
+    const offset = ((localTime * 30) % step);
+    for (let x = -step + offset; x < w + step; x += step) {
+      ctx.beginPath();
+      ctx.roundRect(x, Math.round((barH - holeH) / 2), holeW, holeH, 2);
+      ctx.roundRect(x, Math.round(h - barH + (barH - holeH) / 2), holeW, holeH, 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 }
 
@@ -802,7 +881,17 @@ export function renderFrameToCanvas(
   ctx.fillRect(0, 0, width, height);
   ctx.restore();
 
-  // 2. Main Video Track
+  // 2. Main Video Track + Text Behind Person middle sandwich
+  const activeBehindTextClips = !hidden.text
+    ? clips.filter(
+        (c) =>
+          c.trackType === 'text' &&
+          c.behindSubject &&
+          playheadTime >= c.startTime &&
+          playheadTime < c.startTime + c.duration
+      )
+    : [];
+
   if (!hidden.video) {
     const videoClips = clips
       .filter((c) => c.trackType === 'video')
@@ -896,7 +985,40 @@ export function renderFrameToCanvas(
         }
       } else if (activeEntry?.loaded) {
         drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, 1, fastMode);
+
+        // If any active text clip is set to "Text Behind Person", draw text over background and re-composite cutout subject on top
+        if (activeBehindTextClips.length > 0) {
+          for (const btc of activeBehindTextClips) {
+            const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
+            if (box) boxes.push({ clipId: btc.id, ...box });
+          }
+
+          const cutoutForegroundClip: TimelineClip = activeClip.chromaKey?.enabled
+            ? { ...activeClip, bgBlurBackdrop: false }
+            : {
+                ...activeClip,
+                bgBlurBackdrop: false,
+                bgRemover: {
+                  enabled: true,
+                  sensitivity: activeClip.bgRemover?.sensitivity ?? 48,
+                  feather: activeClip.bgRemover?.feather ?? 20,
+                  replaceMode: 'transparent',
+                  replaceColor: '#000000',
+                },
+              };
+          drawMediaFit(ctx, activeEntry.element, width, height, cutoutForegroundClip, localTime, false, 0, 0, 1, 1, fastMode);
+        }
       }
+    } else if (activeBehindTextClips.length > 0) {
+      for (const btc of activeBehindTextClips) {
+        const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
+        if (box) boxes.push({ clipId: btc.id, ...box });
+      }
+    }
+  } else if (activeBehindTextClips.length > 0) {
+    for (const btc of activeBehindTextClips) {
+      const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
+      if (box) boxes.push({ clipId: btc.id, ...box });
     }
   }
 
@@ -940,17 +1062,68 @@ export function renderFrameToCanvas(
     }
   }
 
-  // 5. Text Track
+  // 5. Foreground Text Track
   if (!hidden.text) {
     const textClips = clips.filter(
       (c) =>
         c.trackType === 'text' &&
+        !c.behindSubject &&
         playheadTime >= c.startTime &&
         playheadTime < c.startTime + c.duration
     );
     for (const tc of textClips) {
       const box = drawTextClip(ctx, width, height, tc, playheadTime - tc.startTime, scaleRatio);
       if (box) boxes.push({ clipId: tc.id, ...box });
+    }
+  }
+
+  // 5.5 Adjustment Layer Track (global color grade & viral effects over all layers underneath)
+  if (!hidden.adjustment) {
+    const adjClips = clips
+      .filter(
+        (c) =>
+          c.trackType === 'adjustment' &&
+          playheadTime >= c.startTime &&
+          playheadTime < c.startTime + c.duration
+      )
+      .sort((a, b) => a.startTime - b.startTime);
+
+    for (const adjClip of adjClips) {
+      const localTime = playheadTime - adjClip.startTime;
+      const snap = getAdjCanvas(width, height);
+      const sctx = snap.getContext('2d');
+      if (sctx) {
+        sctx.clearRect(0, 0, width, height);
+        sctx.drawImage(ctx.canvas, 0, 0, width, height);
+
+        let gradeSource: CanvasImageSource = snap;
+        const needsPipe = needsPixelPipeline(adjClip.adjustments);
+        if (needsPipe) {
+          const maxProc = fastMode ? 300 : 560;
+          const procScale = Math.min(1, maxProc / Math.max(width, height));
+          const pw = Math.max(16, Math.round(width * procScale));
+          const ph = Math.max(16, Math.round(height * procScale));
+          const off = getOffscreen(pw, ph);
+          const octx = off.getContext('2d', { willReadFrequently: true });
+          if (octx) {
+            octx.clearRect(0, 0, pw, ph);
+            octx.drawImage(snap, 0, 0, pw, ph);
+            processPixelPipeline(octx, pw, ph, adjClip.adjustments);
+            gradeSource = off;
+          }
+        }
+
+        const fxAmt = Math.max(0, Math.min(1, (adjClip.effectIntensity ?? 65) / 100));
+        const extraBlur = adjClip.effect === 'blur' ? 1.5 + 7 * fxAmt : 0;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, adjClip.opacity));
+        ctx.filter = buildCssFilter(adjClip.adjustments, extraBlur);
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(gradeSource, 0, 0, width, height);
+        ctx.filter = 'none';
+        ctx.restore();
+      }
+      applyPostEffect(ctx, width, height, adjClip, localTime, fastMode);
     }
   }
 

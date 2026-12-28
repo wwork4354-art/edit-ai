@@ -10,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AppLanguage, getTranslations, LANGUAGE_OPTIONS } from '../utils/i18n';
+import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { UserProfile } from './ProfileModal';
 
@@ -69,11 +70,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Left: Brand + Project Title + Language Switcher (English / اردو / Roman English) */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
-          <img
-            src="/logo.png"
-            alt="ClipCut Edit AI"
-            className="w-7 h-7 rounded-md object-cover shadow-sm shrink-0 border border-[#2f454d]"
-          />
+          <BrandLogo className="w-7 h-7 shrink-0 drop-shadow-sm" title="ClipCut" />
           <span className="font-bold text-xs sm:text-sm tracking-tight text-white whitespace-nowrap">
             {t.brand}
           </span>

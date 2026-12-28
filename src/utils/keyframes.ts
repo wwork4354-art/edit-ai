@@ -1,4 +1,10 @@
-import { ClipKeyframe, KeyframeEasing, SpeedCurvePreset, TimelineClip } from '../types/editor';
+import {
+  ClipKeyframe,
+  KeyframeEasing,
+  SpeedCurvePoint,
+  SpeedCurvePreset,
+  TimelineClip,
+} from '../types/editor';
 
 export interface EvaluatedTransform {
   x: number;
@@ -10,7 +16,7 @@ export interface EvaluatedTransform {
 
 export const KEYFRAME_SNAP_THRESHOLD = 0.08;
 
-function applyEasing(t: number, easing: KeyframeEasing = 'easeInOut'): number {
+export function applyEasing(t: number, easing: KeyframeEasing = 'easeInOut'): number {
   const clamped = Math.max(0, Math.min(1, t));
   switch (easing) {
     case 'easeIn':
@@ -21,6 +27,9 @@ function applyEasing(t: number, easing: KeyframeEasing = 'easeInOut'): number {
       return clamped < 0.5
         ? 2 * clamped * clamped
         : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
+    case 'loop':
+      // Smooth continuous ping-pong wave (0 -> 1 -> 0) for looping motion
+      return 0.5 - 0.5 * Math.cos(clamped * Math.PI * 2);
     case 'linear':
     default:
       return clamped;
@@ -176,13 +185,20 @@ export function applyTransformPatch(
   };
 }
 
-export interface SpeedCurveControlPoint {
-  t: number; // 0..1 normalized timeline time
-  s: number; // speed multiplier (0.25..3.0)
-}
+export type SpeedCurveControlPoint = SpeedCurvePoint;
+
+export const DEFAULT_CUSTOM_SPEED_CURVE: SpeedCurveControlPoint[] = [
+  { t: 0, s: 1.0 },
+  { t: 0.25, s: 1.8 },
+  { t: 0.5, s: 0.4 },
+  { t: 0.75, s: 2.2 },
+  { t: 1, s: 1.0 },
+];
 
 export function getSpeedCurvePoints(preset: SpeedCurvePreset = 'linear'): SpeedCurveControlPoint[] {
   switch (preset) {
+    case 'custom':
+      return DEFAULT_CUSTOM_SPEED_CURVE.map((p) => ({ ...p }));
     case 'hero':
       return [
         { t: 0, s: 1.8 },
@@ -193,23 +209,23 @@ export function getSpeedCurvePoints(preset: SpeedCurvePreset = 'linear'): SpeedC
     case 'montage':
       return [
         { t: 0, s: 0.65 },
-        { t: 0.3, s: 2.2 },
-        { t: 0.7, s: 2.0 },
+        { t: 0.3, s: 2.8 },
+        { t: 0.7, s: 2.4 },
         { t: 1, s: 0.75 },
       ];
     case 'bullet':
       return [
-        { t: 0, s: 2.4 },
-        { t: 0.22, s: 0.35 },
-        { t: 0.78, s: 0.35 },
-        { t: 1, s: 2.3 },
+        { t: 0, s: 3.2 },
+        { t: 0.22, s: 0.3 },
+        { t: 0.78, s: 0.3 },
+        { t: 1, s: 3.0 },
       ];
     case 'jumpCut':
       return [
-        { t: 0, s: 2.4 },
-        { t: 0.35, s: 0.6 },
-        { t: 0.65, s: 2.4 },
-        { t: 1, s: 0.8 },
+        { t: 0, s: 3.4 },
+        { t: 0.35, s: 0.5 },
+        { t: 0.65, s: 3.4 },
+        { t: 1, s: 0.7 },
       ];
     case 'linear':
     default:
@@ -220,10 +236,18 @@ export function getSpeedCurvePoints(preset: SpeedCurvePreset = 'linear'): SpeedC
   }
 }
 
+export function resolveSpeedCurvePoints(clip: TimelineClip): SpeedCurveControlPoint[] {
+  const preset = clip.speedCurve || 'linear';
+  if (preset === 'custom' && clip.customSpeedCurve && clip.customSpeedCurve.length >= 2) {
+    return [...clip.customSpeedCurve].sort((a, b) => a.t - b.t);
+  }
+  return getSpeedCurvePoints(preset);
+}
+
 export function getInstantSpeedAtTime(clip: TimelineClip, localTime: number): number {
   const preset = clip.speedCurve || 'linear';
-  if (preset === 'linear') return clip.speed;
-  const pts = getSpeedCurvePoints(preset);
+  if (preset === 'linear') return Math.max(0.1, Math.min(10, clip.speed));
+  const pts = resolveSpeedCurvePoints(clip);
   const tNorm = Math.max(0, Math.min(1, localTime / Math.max(0.05, clip.duration)));
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
@@ -231,10 +255,10 @@ export function getInstantSpeedAtTime(clip: TimelineClip, localTime: number): nu
     if (tNorm >= a.t && tNorm <= b.t) {
       const f = (tNorm - a.t) / Math.max(0.0001, b.t - a.t);
       const curveVal = a.s + (b.s - a.s) * f;
-      return Math.max(0.25, Math.min(4, curveVal * (clip.speed / Math.max(0.25, avgCurveSpeed(pts)))));
+      return Math.max(0.1, Math.min(10, curveVal * (clip.speed / Math.max(0.1, avgCurveSpeed(pts)))));
     }
   }
-  return clip.speed;
+  return Math.max(0.1, Math.min(10, clip.speed));
 }
 
 function avgCurveSpeed(pts: SpeedCurveControlPoint[]): number {
@@ -250,7 +274,7 @@ export function evaluateSpeedCurveMediaTime(clip: TimelineClip, localTime: numbe
   if (preset === 'linear') {
     return clip.trimStart + localTime * clip.speed;
   }
-  const pts = getSpeedCurvePoints(preset);
+  const pts = resolveSpeedCurvePoints(clip);
   const dur = Math.max(0.05, clip.duration);
   const tTarget = Math.max(0, Math.min(1, localTime / dur));
   const avg = avgCurveSpeed(pts);
@@ -269,4 +293,3 @@ export function evaluateSpeedCurveMediaTime(clip: TimelineClip, localTime: numbe
 
   return clip.trimStart + (integral / avg) * dur * clip.speed;
 }
-

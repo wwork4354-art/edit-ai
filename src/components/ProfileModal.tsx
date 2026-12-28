@@ -13,7 +13,7 @@ export const DEFAULT_PROFILE_AVATAR = '/assets/aistudio/Gemini_Generated_Image__
 
 export const DEFAULT_PROFILE: UserProfile = {
   name: 'Salman Jatt',
-  bio: 'Video Creator · ClipCut Edit AI',
+  bio: 'Video Creator · ClipCut',
   avatarUrl: DEFAULT_PROFILE_AVATAR,
 };
 
@@ -228,7 +228,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 type="text"
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                placeholder="Video Creator · ClipCut Edit AI"
+                placeholder="Video Creator · ClipCut"
                 className="w-full px-3 py-2 rounded-lg bg-[#141418] border border-[#2F2F3A] focus:border-[#00E5D4] text-sm text-white outline-none"
               />
             </div>

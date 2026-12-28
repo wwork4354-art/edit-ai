@@ -54,7 +54,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   const t = getTranslations(lang);
   const [exportType, setExportType] = useState<'video' | 'image'>('video');
-  const [fileName, setFileName] = useState(projectName || 'ClipCutEditAI_Export');
+  const [fileName, setFileName] = useState(projectName || 'ClipCut_Export');
   const [resolution, setResolution] = useState<ExportResolution>('1080p');
   const [imageFormat, setImageFormat] = useState<'png' | 'jpeg'>('png');
   const [fps, setFps] = useState<24 | 30 | 60>(defaultFps);
@@ -69,7 +69,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setFileName(projectName || 'ClipCutEditAI_Export');
+      setFileName(projectName || 'ClipCut_Export');
       setFps(defaultFps);
       setStatus('idle');
       setProgress(0);
@@ -145,7 +145,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${fileName.trim() || 'ClipCutEditAI_Photo'}_${resolution}.${ext}`;
+          a.download = `${fileName.trim() || 'ClipCut_Photo'}_${resolution}.${ext}`;
           a.click();
 
           canvas.width = 0;
@@ -262,7 +262,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${fileName.trim() || 'ClipCutEditAI_Export'}_${resolution}.webm`;
+      a.download = `${fileName.trim() || 'ClipCut_Export'}_${resolution}.webm`;
       a.click();
     } catch (err) {
       audioEngine.stopAll();
@@ -494,7 +494,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 {downloadUrl && (
                   <a
                     href={downloadUrl}
-                    download={`${fileName.trim() || 'ClipCutEditAI_Export'}_${resolution}.${downloadedExt}`}
+                    download={`${fileName.trim() || 'ClipCut_Export'}_${resolution}.${downloadedExt}`}
                     className="px-4 py-2 rounded-md bg-[#00E5D4] text-[#0A1114] text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />

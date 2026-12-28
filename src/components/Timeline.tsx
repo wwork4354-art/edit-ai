@@ -87,6 +87,15 @@ const TRACK_CONFIG: {
     accentText: 'text-pink-300',
   },
   {
+    type: 'adjustment',
+    label: 'Adjust',
+    height: 34,
+    Icon: SlidersHorizontal,
+    clipBg: 'bg-[#2D1B4E]/90',
+    clipBorder: 'border-violet-400/70',
+    accentText: 'text-violet-200',
+  },
+  {
     type: 'overlay',
     label: 'Overlay',
     height: 44,
@@ -708,6 +717,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                                 {clip.name}
                               </span>
                               <div className="flex items-center gap-1 shrink-0">
+                                {clip.behindSubject && (
+                                  <span className="text-[9px] font-bold px-1 rounded bg-violet-500/35 text-violet-200">
+                                    BG
+                                  </span>
+                                )}
                                 {clip.keyframes && clip.keyframes.length > 0 && (
                                   <span className="text-[9px] font-mono tabular-nums px-1 rounded bg-amber-500/25 text-amber-200">
                                     ◆ {clip.keyframes.length}
