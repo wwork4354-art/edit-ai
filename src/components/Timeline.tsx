@@ -56,6 +56,7 @@ interface TimelineProps {
   onOpenTransitionForClip: (clipId: string) => void;
   onToggleKeyframe: () => void;
   onTapClip?: (clipId: string) => void;
+  scrollToTarget?: { time: number; token: number } | null;
 }
 
 const TRACK_CONFIG: {
@@ -141,14 +142,30 @@ export const Timeline: React.FC<TimelineProps> = ({
   onOpenTransitionForClip,
   onToggleKeyframe,
   onTapClip,
+  scrollToTarget,
 }) => {
   const tr = getTranslations(lang);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const pixelsPerSecondRef = useRef<number>(pixelsPerSecond);
+  pixelsPerSecondRef.current = pixelsPerSecond;
   const [mutedTracks, setMutedTracks] = useState<Record<string, boolean>>({});
   const [headersExpanded, setHeadersExpanded] = useState<boolean>(false);
   const headerSwipeStartXRef = useRef<number | null>(null);
   const movedRef = useRef<boolean>(false);
   const lastTapAtRef = useRef<number>(0);
+
+  React.useEffect(() => {
+    if (!scrollToTarget) return;
+    const el = scrollAreaRef.current;
+    if (!el) return;
+    const targetX = scrollToTarget.time * pixelsPerSecondRef.current;
+    const desiredScrollLeft = Math.max(0, targetX - Math.min(80, el.clientWidth * 0.25));
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ left: desiredScrollLeft, behavior: 'smooth' });
+    } else {
+      el.scrollLeft = desiredScrollLeft;
+    }
+  }, [scrollToTarget]);
 
   const { throttled: throttledSeek, flush: flushSeek } = useRafThrottledCallback(
     (t: number) => onSeek(t)

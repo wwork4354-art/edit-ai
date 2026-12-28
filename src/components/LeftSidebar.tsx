@@ -72,7 +72,11 @@ interface LeftSidebarProps {
   activeVisualClip: TimelineClip | null;
   activeAudioClip: TimelineClip | null;
   onImportFiles: (files: FileList) => void;
-  onAddMediaClip: (media: MediaItem, track: 'video' | 'overlay' | 'audio') => void;
+  onAddMediaClip: (
+    media: MediaItem,
+    track: 'video' | 'overlay' | 'audio',
+    options?: { closeDrawerAndJump?: boolean }
+  ) => void;
   onAddExternalAudioClip: (media: MediaItem) => void;
   onAddTextClip: (templateName: string, data: TextData) => void;
   onAddStickerClip: (name: string, data: StickerData) => void;
@@ -572,7 +576,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
                         <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
                           <button
-                            onClick={() => onAddMediaClip(item, 'video')}
+                            onClick={() =>
+                              onAddMediaClip(item, 'video', { closeDrawerAndJump: true })
+                            }
                             title="Add to Main Track"
                             className="p-1.5 rounded-md bg-[#00E5D4] text-[#0A1114] hover:bg-[#19F2E2] cursor-pointer"
                           >

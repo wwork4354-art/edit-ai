@@ -84,7 +84,7 @@ export interface TranslationDict {
 
 const DICTS: Record<AppLanguage, TranslationDict> = {
   en: {
-    brand: 'Clip Cut Edit AI',
+    brand: 'ClipCut Edit AI',
     fast: 'Fast',
     hq: 'HQ',
     newBtn: 'New',
@@ -157,7 +157,7 @@ const DICTS: Record<AppLanguage, TranslationDict> = {
     done: 'Done',
   },
   ur: {
-    brand: 'Clip Cut Edit AI',
+    brand: 'ClipCut Edit AI',
     fast: 'تیز',
     hq: 'ایچ ڈی',
     newBtn: 'نیا',
@@ -230,7 +230,7 @@ const DICTS: Record<AppLanguage, TranslationDict> = {
     done: 'مکمل',
   },
   roman: {
-    brand: 'Clip Cut Edit AI',
+    brand: 'ClipCut Edit AI',
     fast: 'Fast',
     hq: 'HQ',
     newBtn: 'Naya',

@@ -13,6 +13,7 @@ import {
   UserProfile,
 } from './components/ProfileModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { SplashScreen } from './components/SplashScreen';
 import { ThemeModal } from './components/ThemeModal';
 import { Timeline } from './components/Timeline';
 import { TopBar } from './components/TopBar';
@@ -122,6 +123,10 @@ export default function App() {
   const [fastMode, setFastMode] = useState<boolean>(() => detectDefaultFastMode());
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
+  const [timelineScrollTarget, setTimelineScrollTarget] = useState<{
+    time: number;
+    token: number;
+  } | null>(null);
   const [lastSavedText, setLastSavedText] = useState<string>('Saved locally');
   const [mediaVersion, setMediaVersion] = useState<number>(0);
 
@@ -522,8 +527,14 @@ export default function App() {
     return Math.max(...same.map((c) => c.startTime + c.duration));
   };
 
-  const handleAddMediaClip = (media: MediaItem, track: 'video' | 'overlay' | 'audio') => {
+  const handleAddMediaClip = (
+    media: MediaItem,
+    track: 'video' | 'overlay' | 'audio',
+    options?: { closeDrawerAndJump?: boolean }
+  ) => {
     const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const targetStartTime =
+      track === 'video' ? getTrackEndTime('video', project.clips) : Number(playheadTime.toFixed(2));
     commitClipsChange((prev) => {
       const startTime =
         track === 'video' ? getTrackEndTime('video', prev) : Number(playheadTime.toFixed(2));
@@ -539,6 +550,12 @@ export default function App() {
       return [...prev, newClip];
     });
     setSelectedClipId(clipId);
+    if (options?.closeDrawerAndJump && (media.type === 'video' || media.type === 'image')) {
+      setIsPlaying(false);
+      setPlayheadTime(targetStartTime);
+      setMobileDrawerOpen(false);
+      setTimelineScrollTarget({ time: targetStartTime, token: Date.now() });
+    }
   };
 
   const handleAddExternalAudioClip = (song: MediaItem) => {
@@ -1364,6 +1381,7 @@ export default function App() {
           setMobileDrawerOpen(true);
         }}
         onToggleKeyframe={handleToggleKeyframeAtPlayhead}
+        scrollToTarget={timelineScrollTarget}
       />
 
       <EnhanceStudioModal
@@ -1438,6 +1456,7 @@ export default function App() {
       />
 
       <OfflineIndicator />
+      <SplashScreen />
     </div>
   );
 }

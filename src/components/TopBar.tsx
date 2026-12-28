@@ -3,7 +3,6 @@ import {
   Check,
   Download,
   FilePlus2,
-  Film,
   Globe,
   Keyboard,
   Palette,
@@ -70,9 +69,11 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Left: Brand + Project Title + Language Switcher (English / اردو / Roman English) */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="w-7 h-7 rounded-md bg-[#00E5D4] text-[#0B1215] flex items-center justify-center shadow-sm">
-            <Film className="w-4 h-4 stroke-[2.4]" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="ClipCut Edit AI"
+            className="w-7 h-7 rounded-md object-cover shadow-sm shrink-0 border border-[#2f454d]"
+          />
           <span className="font-bold text-xs sm:text-sm tracking-tight text-white whitespace-nowrap">
             {t.brand}
           </span>
