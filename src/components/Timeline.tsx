@@ -578,7 +578,7 @@ const TimelineInner: React.FC<TimelineProps> = ({
             headerSwipeStartXRef.current = null;
           }}
           className={`${
-            headersExpanded ? 'w-36' : 'w-11'
+            headersExpanded ? 'w-36' : 'w-[52px]'
           } lg:w-40 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col transition-[width] duration-150 touch-none lg:touch-auto`}
         >
           {/* Ruler corner with Mobile Expand/Collapse button */}
@@ -618,7 +618,7 @@ const TimelineInner: React.FC<TimelineProps> = ({
                   }}
                   style={{ height }}
                   className={`${
-                    headersExpanded ? 'px-1.5 justify-between' : 'px-0.5 justify-center'
+                    headersExpanded ? 'px-1.5 justify-between' : 'px-1 justify-between'
                   } lg:px-2 lg:justify-between border-b border-[#212128] flex items-center gap-1 text-[11px] text-[#9CA1B0]`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -638,9 +638,7 @@ const TimelineInner: React.FC<TimelineProps> = ({
                         setMutedTracks((prev) => ({ ...prev, [type]: !prev[type] }));
                       }}
                       title="Mute Audio Track Preview"
-                      className={`${
-                        headersExpanded ? 'inline-flex' : 'hidden'
-                      } lg:inline-flex p-1 rounded hover:bg-[#262630] text-[#858A99] hover:text-white cursor-pointer`}
+                      className="inline-flex p-1 rounded hover:bg-[#262630] text-[#858A99] hover:text-white cursor-pointer"
                     >
                       {isMuted ? (
                         <VolumeX className="w-3 h-3 text-rose-400" />
@@ -651,9 +649,9 @@ const TimelineInner: React.FC<TimelineProps> = ({
                   ) : (
                     onMoveTrack && (
                       <div
-                        className={`${
-                          headersExpanded ? 'flex' : 'hidden'
-                        } lg:flex items-center gap-0.5 shrink-0`}
+                        className={`flex ${
+                          headersExpanded ? 'flex-row' : 'flex-col'
+                        } lg:flex-row items-center gap-0.5 shrink-0`}
                       >
                         <button
                           type="button"
@@ -664,9 +662,9 @@ const TimelineInner: React.FC<TimelineProps> = ({
                           }}
                           title={`Move ${label} layer up`}
                           aria-label={`Move ${label} up`}
-                          className="p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                          className="p-[2px] lg:p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
                         >
-                          <ChevronUp className="w-3 h-3" />
+                          <ChevronUp className="w-2.5 h-2.5 lg:w-3 lg:h-3" />
                         </button>
                         <button
                           type="button"
@@ -677,9 +675,9 @@ const TimelineInner: React.FC<TimelineProps> = ({
                           }}
                           title={`Move ${label} layer down`}
                           aria-label={`Move ${label} down`}
-                          className="p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                          className="p-[2px] lg:p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
                         >
-                          <ChevronDown className="w-3 h-3" />
+                          <ChevronDown className="w-2.5 h-2.5 lg:w-3 lg:h-3" />
                         </button>
                       </div>
                     )

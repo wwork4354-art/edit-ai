@@ -282,7 +282,7 @@ const VideoPreviewInner: React.FC<VideoPreviewProps> = ({
   return (
     <section
       ref={containerRef}
-      className="flex-1 min-w-0 min-h-[265px] sm:min-h-[340px] lg:min-h-0 flex flex-col bg-[#121215] select-none overflow-hidden"
+      className="flex-1 min-w-0 min-h-[280px] sm:min-h-[360px] lg:min-h-0 flex flex-col bg-[#121215] select-none overflow-hidden"
     >
       {/* Top Preview Mini-Header */}
       <div className="h-8 sm:h-9 px-3 border-b border-[#22222A] flex items-center justify-between shrink-0 bg-[#151519]">
@@ -346,12 +346,12 @@ const VideoPreviewInner: React.FC<VideoPreviewProps> = ({
       </div>
 
       {/* Transport Bar */}
-      <div className="h-10 sm:h-11 px-2.5 sm:px-3 border-t border-[#22222A] bg-[#16161B] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="h-10 sm:h-11 px-2 sm:px-3 border-t border-[#22222A] bg-[#16161B] flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 overflow-hidden">
         {/* Timecode */}
-        <div className="flex items-center gap-1 font-mono text-[11px] sm:text-xs tabular-nums min-w-[96px] sm:min-w-[140px]">
+        <div className="flex items-center gap-1 font-mono text-[10.5px] sm:text-xs tabular-nums min-w-0 sm:min-w-[136px] shrink-0">
           <span className="text-[#00E5D4] font-semibold">{formatTimecode(playheadTime)}</span>
-          <span className="text-[#525666]">/</span>
-          <span className="text-[#8F94A3] hidden xs:inline sm:inline">{formatTimecode(totalDuration)}</span>
+          <span className="hidden sm:inline text-[#525666]">/</span>
+          <span className="text-[#8F94A3] hidden sm:inline">{formatTimecode(totalDuration)}</span>
         </div>
 
         {/* Playback Buttons */}
@@ -400,12 +400,12 @@ const VideoPreviewInner: React.FC<VideoPreviewProps> = ({
         </div>
 
         {/* Aspect Ratio & Fullscreen */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-[90px] sm:min-w-[140px] justify-end">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 sm:min-w-[136px] justify-end shrink-0">
           <select
             value={aspectRatio}
             onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)}
             aria-label="Canvas Aspect Ratio"
-            className="bg-[#22222A] border border-[#32323E] text-[11px] sm:text-xs font-medium text-[#E2E4E9] rounded px-1.5 sm:px-2 py-1 outline-none hover:border-[#00E5D4] cursor-pointer max-w-[100px] sm:max-w-none"
+            className="bg-[#22222A] border border-[#32323E] text-[10.5px] sm:text-xs font-medium text-[#E2E4E9] rounded px-1.5 sm:px-2 py-1 outline-none hover:border-[#00E5D4] cursor-pointer max-w-[82px] sm:max-w-none"
           >
             {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((ar) => (
               <option key={ar} value={ar}>
@@ -417,7 +417,7 @@ const VideoPreviewInner: React.FC<VideoPreviewProps> = ({
           <button
             onClick={handleFullscreen}
             title="Fullscreen Preview"
-            className="p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer"
+            className="p-1.5 rounded text-[#A0A5B5] hover:text-white hover:bg-[#24242C] transition-colors cursor-pointer shrink-0"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>

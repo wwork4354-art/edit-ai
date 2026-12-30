@@ -33,10 +33,9 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={handleClick}
         title="Install ClipCut on your phone or computer"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium border border-[#2E2E38] bg-[#22222A] hover:border-[#00E5D4] text-[#E2E4E9] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded text-xs font-medium border border-[#2E2E38] bg-[#22222A] hover:border-[#00E5D4] text-[#E2E4E9] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <DownloadCloud className="w-3.5 h-3.5 text-[#00E5D4]" />
-        <span className="sm:hidden">Install</span>
         <span className="hidden sm:inline">Install App</span>
       </button>
 

@@ -66,12 +66,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="h-11 bg-[#18181C] border-b border-[#2A2A32] px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 select-none overflow-x-auto no-scrollbar">
+    <header className="h-11 bg-[#18181C] border-b border-[#2A2A32] px-1.5 sm:px-3 flex items-center justify-between gap-1 sm:gap-3 shrink-0 select-none overflow-hidden">
       {/* Left: Brand + Project Title + Language Switcher (English / اردو / Roman English) */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <BrandLogo className="w-7 h-7 shrink-0 drop-shadow-sm" title="ClipCut" />
-          <span className="font-bold text-xs sm:text-sm tracking-tight text-white whitespace-nowrap">
+      <div className="flex items-center gap-1 sm:gap-2.5 min-w-0 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <BrandLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 drop-shadow-sm" title="ClipCut" />
+          <span className="font-bold text-[11px] sm:text-sm tracking-tight text-white whitespace-nowrap">
             {t.brand}
           </span>
         </div>
@@ -119,7 +119,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={() => onChangeLang(opt.id)}
               title={`Switch language to ${opt.label}`}
-              className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-1 sm:px-2 py-0.5 rounded text-[9.5px] sm:text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 lang === opt.id
                   ? 'bg-[#00E5D4] text-[#0A1114]'
                   : 'text-[#9CA1B0] hover:text-white'
@@ -145,20 +145,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               ? 'Fast Mode ON (30fps proxy preview & low-RAM optimization)'
               : 'Fast Mode OFF (Standard preview quality)'
           }
-          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+          className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
             fastMode
               ? 'bg-amber-400/15 border-amber-400/60 text-amber-300'
               : 'bg-[#22222A] border-[#32323E] text-[#9CA1B0] hover:text-white'
           }`}
         >
           <Zap className={`w-3 h-3 ${fastMode ? 'fill-amber-300 text-amber-300' : ''}`} />
-          <span>{fastMode ? t.fast : t.hq}</span>
+          <span className="hidden sm:inline">{fastMode ? t.fast : t.hq}</span>
         </button>
 
         <button
           onClick={onNewProject}
           title="Create a blank project"
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <FilePlus2 className="w-3.5 h-3.5" />
           <span className="hidden xl:inline">{t.newBtn}</span>
@@ -176,7 +176,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           onClick={onOpenThemes}
           title="Customize studio color theme"
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded text-xs font-medium text-[#B8BCC8] hover:text-white hover:bg-[#26262E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Palette className="w-3.5 h-3.5 text-[#00E5D4]" />
           <span className="hidden xl:inline">{t.themeBtn}</span>
@@ -198,7 +198,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           onClick={onOpenExport}
-          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] active:scale-[0.98] text-[#0A1114] text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+          className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-md bg-[#00E5D4] hover:bg-[#19F2E2] active:scale-[0.98] text-[#0A1114] text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
         >
           <Download className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>{t.exportBtn}</span>
@@ -213,7 +213,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <img
             src={profile.avatarUrl}
             alt={profile.name}
-            className="w-7 h-7 rounded-full object-cover object-top shrink-0"
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top shrink-0"
           />
           <span className="hidden xl:inline text-xs font-medium text-[#F1F3F5] max-w-[110px] truncate">
             {profile.name}

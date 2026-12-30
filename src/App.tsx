@@ -614,6 +614,9 @@ export default function App() {
       return nextProject;
     });
 
+    setHistoryPast((past) => past.map((snap) => snap.filter((c) => c.mediaId !== mediaId)));
+    setHistoryFuture((future) => future.map((snap) => snap.filter((c) => c.mediaId !== mediaId)));
+
     setSelectedClipId((curr) => {
       if (!curr) return null;
       const clip = project.clips.find((c) => c.id === curr);
