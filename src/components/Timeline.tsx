@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AudioLines,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Diamond,
   Film,
@@ -57,6 +59,8 @@ interface TimelineProps {
   onToggleKeyframe: () => void;
   onTapClip?: (clipId: string) => void;
   scrollToTarget?: { time: number; token: number } | null;
+  trackOrder?: TrackType[];
+  onMoveTrack?: (trackType: TrackType, direction: 'up' | 'down') => void;
 }
 
 const TRACK_CONFIG: {
@@ -124,7 +128,9 @@ const TRACK_CONFIG: {
   },
 ];
 
-export const Timeline: React.FC<TimelineProps> = ({
+const DEFAULT_TRACK_ORDER: TrackType[] = ['text', 'sticker', 'adjustment', 'overlay', 'video', 'audio'];
+
+const TimelineInner: React.FC<TimelineProps> = ({
   clips,
   mediaItems,
   playheadTime,
@@ -152,6 +158,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onToggleKeyframe,
   onTapClip,
   scrollToTarget,
+  trackOrder,
+  onMoveTrack,
 }) => {
   const tr = getTranslations(lang);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -216,13 +224,56 @@ export const Timeline: React.FC<TimelineProps> = ({
   const timelineDuration = Math.max(totalDuration + 10, 30);
   const timelineWidth = Math.ceil(timelineDuration * pixelsPerSecond);
 
+  // Memoized lookups for fast lag-free timeline rendering
+  const orderedTracks = useMemo(() => {
+    const order = trackOrder && trackOrder.length > 0 ? trackOrder : DEFAULT_TRACK_ORDER;
+    const byType = new Map(TRACK_CONFIG.map((t) => [t.type, t]));
+    const result: typeof TRACK_CONFIG = [];
+    for (const type of order) {
+      const cfg = byType.get(type);
+      if (cfg) {
+        result.push(cfg);
+        byType.delete(type);
+      }
+    }
+    for (const cfg of byType.values()) result.push(cfg);
+    return result;
+  }, [trackOrder]);
+
+  const visualTrackTypes = useMemo(
+    () => orderedTracks.map((t) => t.type).filter((t) => t !== 'audio'),
+    [orderedTracks]
+  );
+
+  const mediaMap = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const m of mediaItems) map.set(m.id, m);
+    return map;
+  }, [mediaItems]);
+
+  const clipsByTrack = useMemo(() => {
+    const map = new Map<TrackType, TimelineClip[]>();
+    for (const c of clips) {
+      const arr = map.get(c.trackType);
+      if (arr) arr.push(c);
+      else map.set(c.trackType, [c]);
+    }
+    for (const arr of map.values()) {
+      arr.sort((a, b) => a.startTime - b.startTime);
+    }
+    return map;
+  }, [clips]);
+
   // Ruler tick spacing
   const tickStep =
     pixelsPerSecond >= 80 ? 1 : pixelsPerSecond >= 40 ? 2 : pixelsPerSecond >= 20 ? 5 : 10;
-  const ticks: number[] = [];
-  for (let t = 0; t <= timelineDuration; t += tickStep) {
-    ticks.push(t);
-  }
+  const ticks = useMemo(() => {
+    const arr: number[] = [];
+    for (let t = 0; t <= timelineDuration; t += tickStep) {
+      arr.push(t);
+    }
+    return arr;
+  }, [timelineDuration, tickStep]);
 
   const snapTimeValue = (rawTime: number, ignoreClipId?: string): number => {
     if (!snapEnabled) return Math.max(0, rawTime);
@@ -352,7 +403,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       onPointerMove={handlePointerMoveGlobal}
       onPointerUp={handlePointerUpGlobal}
       onPointerCancel={handlePointerCancelGlobal}
-      className="h-[195px] sm:h-[225px] lg:h-[278px] mb-14 lg:mb-0 shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
+      className="h-[180px] sm:h-[215px] lg:h-[260px] mb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:mb-0 shrink-0 bg-[#151519] border-t border-[#2A2A32] flex flex-col select-none"
     >
       {/* Timeline Action Toolbar */}
       <div className="h-9 sm:h-10 px-2 sm:px-3 border-b border-[#25252D] bg-[#18181D] flex items-center justify-between gap-2 shrink-0 overflow-x-auto touch-scroll-x no-scrollbar">
@@ -527,8 +578,8 @@ export const Timeline: React.FC<TimelineProps> = ({
             headerSwipeStartXRef.current = null;
           }}
           className={`${
-            headersExpanded ? 'w-28' : 'w-9'
-          } lg:w-32 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col transition-[width] duration-150 touch-none lg:touch-auto`}
+            headersExpanded ? 'w-36' : 'w-11'
+          } lg:w-40 shrink-0 bg-[#18181D] border-r border-[#272730] flex flex-col transition-[width] duration-150 touch-none lg:touch-auto`}
         >
           {/* Ruler corner with Mobile Expand/Collapse button */}
           <div className="h-7 border-b border-[#25252D] px-1 lg:px-2.5 flex items-center justify-between text-[10px] font-mono tabular-nums text-[#7E8291]">
@@ -551,8 +602,13 @@ export const Timeline: React.FC<TimelineProps> = ({
 
           {/* Track Labels */}
           <div className="flex-1 overflow-y-auto no-scrollbar">
-            {TRACK_CONFIG.map(({ type, label, height, Icon }) => {
+            {orderedTracks.map(({ type, label, height, Icon }) => {
               const isMuted = !!mutedTracks[type];
+              const vIdx = type === 'audio' ? -1 : visualTrackTypes.indexOf(type);
+              const canMoveUp = Boolean(onMoveTrack && type !== 'audio' && vIdx > 0);
+              const canMoveDown = Boolean(
+                onMoveTrack && type !== 'audio' && vIdx !== -1 && vIdx < visualTrackTypes.length - 1
+              );
               return (
                 <div
                   key={type}
@@ -562,8 +618,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                   }}
                   style={{ height }}
                   className={`${
-                    headersExpanded ? 'px-2 justify-between' : 'px-0 justify-center'
-                  } lg:px-2.5 lg:justify-between border-b border-[#212128] flex items-center text-[11px] text-[#9CA1B0]`}
+                    headersExpanded ? 'px-1.5 justify-between' : 'px-0.5 justify-center'
+                  } lg:px-2 lg:justify-between border-b border-[#212128] flex items-center gap-1 text-[11px] text-[#9CA1B0]`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <Icon className="w-3.5 h-3.5 shrink-0 text-[#7E8291]" />
@@ -575,7 +631,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       {label}
                     </span>
                   </div>
-                  {type === 'audio' && (
+                  {type === 'audio' ? (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -592,6 +648,41 @@ export const Timeline: React.FC<TimelineProps> = ({
                         <Volume2 className="w-3 h-3" />
                       )}
                     </button>
+                  ) : (
+                    onMoveTrack && (
+                      <div
+                        className={`${
+                          headersExpanded ? 'flex' : 'hidden'
+                        } lg:flex items-center gap-0.5 shrink-0`}
+                      >
+                        <button
+                          type="button"
+                          disabled={!canMoveUp}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMoveTrack(type, 'up');
+                          }}
+                          title={`Move ${label} layer up`}
+                          aria-label={`Move ${label} up`}
+                          className="p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMoveDown}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMoveTrack(type, 'down');
+                          }}
+                          title={`Move ${label} layer down`}
+                          aria-label={`Move ${label} down`}
+                          className="p-0.5 rounded bg-[#23232D] hover:bg-[#00E5D4] text-[#B8BCC8] hover:text-[#0A1114] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                        >
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
               );
@@ -631,10 +722,8 @@ export const Timeline: React.FC<TimelineProps> = ({
 
             {/* Track Lanes */}
             <div className="flex-1 relative">
-              {TRACK_CONFIG.map(({ type, height, clipBg, clipBorder, accentText }) => {
-                const trackClips = clips
-                  .filter((c) => c.trackType === type)
-                  .sort((a, b) => a.startTime - b.startTime);
+              {orderedTracks.map(({ type, height, clipBg, clipBorder, accentText }) => {
+                const trackClips = clipsByTrack.get(type) || [];
 
                 return (
                   <div
@@ -658,9 +747,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                       const left = clip.startTime * pixelsPerSecond;
                       const width = Math.max(20, clip.duration * pixelsPerSecond);
                       const isSelected = clip.id === selectedClipId;
-                      const media = clip.mediaId
-                        ? mediaItems.find((m) => m.id === clip.mediaId)
-                        : undefined;
+                      const media = clip.mediaId ? mediaMap.get(clip.mediaId) : undefined;
                       const prevClip = idx > 0 ? trackClips[idx - 1] : null;
                       const isAdjacentToPrev =
                         type === 'video' &&
@@ -831,3 +918,5 @@ export const Timeline: React.FC<TimelineProps> = ({
     </section>
   );
 };
+
+export const Timeline = React.memo(TimelineInner);

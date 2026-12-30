@@ -71,30 +71,89 @@ import {
 } from './utils/themeEngine';
 
 const STORAGE_KEY = 'clipcut_project_v1';
+const DELETED_MEDIA_STORAGE_KEY = 'clipcut_deleted_media_v1';
+const DEFAULT_TRACK_ORDER: TrackType[] = ['text', 'sticker', 'adjustment', 'overlay', 'video', 'audio'];
+
+function loadDeletedMediaIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_MEDIA_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeletedMediaIds(ids: string[]): void {
+  try {
+    localStorage.setItem(DELETED_MEDIA_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function persistProjectNow(proj: ProjectState): void {
+  try {
+    const serializable: ProjectState = {
+      ...proj,
+      media: proj.media.filter((m) => !m.url.startsWith('blob:') && !m.url.startsWith('data:')),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 function loadInitialProject(): ProjectState {
+  const storedDeletedIds = loadDeletedMediaIds();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ProjectState;
       if (parsed && Array.isArray(parsed.clips)) {
+        const deletedSet = new Set<string>([
+          ...storedDeletedIds,
+          ...(Array.isArray(parsed.deletedBuiltInIds) ? parsed.deletedBuiltInIds : []),
+        ]);
         const nonBlobMedia = (parsed.media || []).filter(
-          (m) => !m.url.startsWith('blob:')
+          (m) => !m.url.startsWith('blob:') && !deletedSet.has(m.id)
         );
         const mergedMediaMap = new Map<string, MediaItem>();
-        [...BUILTIN_MEDIA, ...BUILTIN_AUDIO, ...nonBlobMedia].forEach((m) =>
-          mergedMediaMap.set(m.id, m)
-        );
+        [...BUILTIN_MEDIA, ...BUILTIN_AUDIO]
+          .filter((m) => !deletedSet.has(m.id))
+          .forEach((m) => mergedMediaMap.set(m.id, m));
+        nonBlobMedia.forEach((m) => mergedMediaMap.set(m.id, m));
         return {
           ...parsed,
           media: Array.from(mergedMediaMap.values()),
+          trackOrder:
+            Array.isArray(parsed.trackOrder) && parsed.trackOrder.length > 0
+              ? parsed.trackOrder
+              : DEFAULT_TRACK_ORDER,
+          deletedBuiltInIds: Array.from(deletedSet),
         };
       }
     }
   } catch {
     // Fallback to starter project
   }
-  return createStarterProject();
+  const starter = createStarterProject();
+  if (storedDeletedIds.length > 0) {
+    const deletedSet = new Set(storedDeletedIds);
+    return {
+      ...starter,
+      media: starter.media.filter((m) => !deletedSet.has(m.id)),
+      clips: starter.clips.filter((c) => !c.mediaId || !deletedSet.has(c.mediaId)),
+      trackOrder: DEFAULT_TRACK_ORDER,
+      deletedBuiltInIds: storedDeletedIds,
+    };
+  }
+  return {
+    ...starter,
+    trackOrder: DEFAULT_TRACK_ORDER,
+    deletedBuiltInIds: [],
+  };
 }
 
 export default function App() {
@@ -161,16 +220,11 @@ export default function App() {
   }, [project.clips]);
 
   useEffect(() => {
-    try {
-      const serializable: ProjectState = {
-        ...project,
-        media: project.media.filter((m) => !m.url.startsWith('blob:') && !m.url.startsWith('data:')),
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+    const timer = window.setTimeout(() => {
+      persistProjectNow(project);
       setLastSavedText('Saved locally');
-    } catch {
-      // Ignore quota errors
-    }
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [project]);
 
   useEffect(() => {
@@ -520,6 +574,90 @@ export default function App() {
       }));
     }
   };
+
+  const handleDeleteMedia = useCallback((mediaId: string) => {
+    const existing = project.media.find((m) => m.id === mediaId);
+    if (existing?.url.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(existing.url);
+      } catch {
+        // Ignore
+      }
+      blobUrlsRef.current.delete(existing.url);
+    }
+    const cacheEntry = mediaCacheRef.current.get(mediaId);
+    if (cacheEntry) {
+      if (cacheEntry.type === 'video') {
+        const vid = cacheEntry.element as HTMLVideoElement;
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      }
+      mediaCacheRef.current.delete(mediaId);
+    }
+
+    setProject((prev) => {
+      const deletedSet = new Set<string>([
+        ...loadDeletedMediaIds(),
+        ...(prev.deletedBuiltInIds || []),
+        mediaId,
+      ]);
+      const nextDeleted = Array.from(deletedSet);
+      saveDeletedMediaIds(nextDeleted);
+      const nextProject: ProjectState = {
+        ...prev,
+        media: prev.media.filter((m) => m.id !== mediaId),
+        clips: prev.clips.filter((c) => c.mediaId !== mediaId),
+        deletedBuiltInIds: nextDeleted,
+      };
+      persistProjectNow(nextProject);
+      return nextProject;
+    });
+
+    setSelectedClipId((curr) => {
+      if (!curr) return null;
+      const clip = project.clips.find((c) => c.id === curr);
+      return clip && clip.mediaId === mediaId ? null : curr;
+    });
+    setLastSavedText('Saved locally');
+  }, [project.media, project.clips]);
+
+  const handleRestoreDefaultSamples = useCallback(() => {
+    saveDeletedMediaIds([]);
+    setProject((prev) => {
+      const map = new Map<string, MediaItem>();
+      [...BUILTIN_MEDIA, ...BUILTIN_AUDIO].forEach((m) => map.set(m.id, m));
+      prev.media.forEach((m) => map.set(m.id, m));
+      const nextProject: ProjectState = {
+        ...prev,
+        media: Array.from(map.values()),
+        deletedBuiltInIds: [],
+      };
+      persistProjectNow(nextProject);
+      return nextProject;
+    });
+    setLastSavedText('Saved locally');
+  }, []);
+
+  const handleMoveTrack = useCallback((trackType: TrackType, direction: 'up' | 'down') => {
+    if (trackType === 'audio') return;
+    setProject((prev) => {
+      const baseOrder =
+        prev.trackOrder && prev.trackOrder.length > 0 ? [...prev.trackOrder] : [...DEFAULT_TRACK_ORDER];
+      const visualOrder = baseOrder.filter((t) => t !== 'audio');
+      const idx = visualOrder.indexOf(trackType);
+      if (idx === -1) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= visualOrder.length) return prev;
+      const temp = visualOrder[idx];
+      visualOrder[idx] = visualOrder[swapIdx];
+      visualOrder[swapIdx] = temp;
+      return {
+        ...prev,
+        trackOrder: [...visualOrder, 'audio'],
+      };
+    });
+  }, []);
 
   const getTrackEndTime = (trackType: TrackType, clips: TimelineClip[]): number => {
     const same = clips.filter((c) => c.trackType === trackType);
@@ -1222,6 +1360,12 @@ export default function App() {
     project.clips.find((c) => c.trackType === 'audio') ||
     null;
 
+  const deletedSamplesCount = useMemo(() => {
+    const builtInIds = [...BUILTIN_MEDIA, ...BUILTIN_AUDIO].map((m) => m.id);
+    const presentIds = new Set(project.media.map((m) => m.id));
+    return builtInIds.filter((id) => !presentIds.has(id)).length;
+  }, [project.media]);
+
   const memoizedCache = useMemo(() => {
     void mediaVersion;
     return mediaCacheRef.current;
@@ -1253,7 +1397,7 @@ export default function App() {
       onPointerCancel={() => {
         edgeSwipeRef.current = null;
       }}
-      className={`studio-themed h-screen w-screen flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden ${
+      className={`studio-themed h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] flex flex-col bg-[#121215] text-[#F1F3F5] overflow-hidden overflow-x-hidden ${
         fastMode ? 'fast-mode' : ''
       }`}
     >
@@ -1280,8 +1424,13 @@ export default function App() {
           setHistoryPast([]);
           setHistoryFuture([]);
           releaseRendererBuffers();
+          saveDeletedMediaIds([]);
           const starter = createStarterProject();
-          setProject(starter);
+          setProject({
+            ...starter,
+            trackOrder: DEFAULT_TRACK_ORDER,
+            deletedBuiltInIds: [],
+          });
           setSelectedClipId('clip-1');
         }}
         onOpenExport={() => {
@@ -1357,6 +1506,9 @@ export default function App() {
           onAddTextBehindPerson={handleAddTextBehindPerson}
           onUpdateEffectIntensity={handleUpdateEffectIntensity}
           onQuickPlayAndAddSfx={handleQuickPlayAndAddSfx}
+          onDeleteMedia={handleDeleteMedia}
+          onRestoreDefaultSamples={handleRestoreDefaultSamples}
+          deletedSamplesCount={deletedSamplesCount}
         />
 
         <VideoPreview
@@ -1371,6 +1523,7 @@ export default function App() {
           bgColor={project.bgColor}
           selectedClipId={selectedClipId}
           masterMuted={masterMuted}
+          trackOrder={project.trackOrder}
           fastMode={fastMode}
           lang={lang}
           onTogglePlay={() => setIsPlaying((p) => !p)}
@@ -1470,6 +1623,8 @@ export default function App() {
         }}
         onToggleKeyframe={handleToggleKeyframeAtPlayhead}
         scrollToTarget={timelineScrollTarget}
+        trackOrder={project.trackOrder}
+        onMoveTrack={handleMoveTrack}
       />
 
       <EnhanceStudioModal
@@ -1520,6 +1675,7 @@ export default function App() {
         mediaCache={memoizedCache}
         totalDuration={totalDuration}
         playheadTime={playheadTime}
+        trackOrder={project.trackOrder}
         lang={lang}
       />
 

@@ -4,6 +4,7 @@ import {
   StickerData,
   TextData,
   TimelineClip,
+  TrackType,
 } from '../types/editor';
 import { needsPixelPipeline, processPixelPipeline } from './imageEnhance';
 import { evaluateClipKeyframes, getInstantSpeedAtTime } from './keyframes';
@@ -868,6 +869,7 @@ export function renderFrameToCanvas(
     isExporting?: boolean;
     fastMode?: boolean;
     hiddenTracks?: Record<string, boolean>;
+    trackOrder?: TrackType[];
   } = {}
 ): RenderedBox[] {
   const boxes: RenderedBox[] = [];
@@ -881,7 +883,14 @@ export function renderFrameToCanvas(
   ctx.fillRect(0, 0, width, height);
   ctx.restore();
 
-  // 2. Main Video Track + Text Behind Person middle sandwich
+  const defaultOrder: TrackType[] = ['text', 'sticker', 'adjustment', 'overlay', 'video', 'audio'];
+  const effectiveTopToBottom =
+    options.trackOrder && options.trackOrder.length > 0 ? options.trackOrder : defaultOrder;
+  const visualBottomToTop = [...effectiveTopToBottom]
+    .filter((t): t is Exclude<TrackType, 'audio'> => t !== 'audio')
+    .reverse();
+
+  // Pre-collect Text Behind Person clips (drawn sandwiched inside Main Video track)
   const activeBehindTextClips = !hidden.text
     ? clips.filter(
         (c) =>
@@ -891,8 +900,10 @@ export function renderFrameToCanvas(
           playheadTime < c.startTime + c.duration
       )
     : [];
+  let behindTextDrawn = false;
 
-  if (!hidden.video) {
+  const drawVideoTrackLayer = () => {
+    if (hidden.video) return;
     const videoClips = clips
       .filter((c) => c.trackType === 'video')
       .sort((a, b) => a.startTime - b.startTime);
@@ -987,7 +998,8 @@ export function renderFrameToCanvas(
         drawMediaFit(ctx, activeEntry.element, width, height, activeClip, localTime, false, 0, 0, 1, 1, fastMode);
 
         // If any active text clip is set to "Text Behind Person", draw text over background and re-composite cutout subject on top
-        if (activeBehindTextClips.length > 0) {
+        if (activeBehindTextClips.length > 0 && !behindTextDrawn) {
+          behindTextDrawn = true;
           for (const btc of activeBehindTextClips) {
             const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
             if (box) boxes.push({ clipId: btc.id, ...box });
@@ -1009,21 +1021,11 @@ export function renderFrameToCanvas(
           drawMediaFit(ctx, activeEntry.element, width, height, cutoutForegroundClip, localTime, false, 0, 0, 1, 1, fastMode);
         }
       }
-    } else if (activeBehindTextClips.length > 0) {
-      for (const btc of activeBehindTextClips) {
-        const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
-        if (box) boxes.push({ clipId: btc.id, ...box });
-      }
     }
-  } else if (activeBehindTextClips.length > 0) {
-    for (const btc of activeBehindTextClips) {
-      const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
-      if (box) boxes.push({ clipId: btc.id, ...box });
-    }
-  }
+  };
 
-  // 3. Overlay / PIP / Outfit Layer Track
-  if (!hidden.overlay) {
+  const drawOverlayTrackLayer = () => {
+    if (hidden.overlay) return;
     const overlayClips = clips
       .filter(
         (c) =>
@@ -1046,10 +1048,10 @@ export function renderFrameToCanvas(
         boxes.push({ clipId: ov.id, bx: cx - ow / 2, by: cy - oh / 2, bw: ow, bh: oh });
       }
     }
-  }
+  };
 
-  // 4. Sticker Track
-  if (!hidden.sticker) {
+  const drawStickerTrackLayer = () => {
+    if (hidden.sticker) return;
     const stickerClips = clips.filter(
       (c) =>
         c.trackType === 'sticker' &&
@@ -1060,10 +1062,17 @@ export function renderFrameToCanvas(
       const box = drawStickerClip(ctx, width, height, sc, playheadTime - sc.startTime, scaleRatio);
       if (box) boxes.push({ clipId: sc.id, ...box });
     }
-  }
+  };
 
-  // 5. Foreground Text Track
-  if (!hidden.text) {
+  const drawTextTrackLayer = () => {
+    if (hidden.text) return;
+    if (activeBehindTextClips.length > 0 && !behindTextDrawn) {
+      behindTextDrawn = true;
+      for (const btc of activeBehindTextClips) {
+        const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
+        if (box) boxes.push({ clipId: btc.id, ...box });
+      }
+    }
     const textClips = clips.filter(
       (c) =>
         c.trackType === 'text' &&
@@ -1075,10 +1084,10 @@ export function renderFrameToCanvas(
       const box = drawTextClip(ctx, width, height, tc, playheadTime - tc.startTime, scaleRatio);
       if (box) boxes.push({ clipId: tc.id, ...box });
     }
-  }
+  };
 
-  // 5.5 Adjustment Layer Track (global color grade & viral effects over all layers underneath)
-  if (!hidden.adjustment) {
+  const drawAdjustmentTrackLayer = () => {
+    if (hidden.adjustment) return;
     const adjClips = clips
       .filter(
         (c) =>
@@ -1124,6 +1133,22 @@ export function renderFrameToCanvas(
         ctx.restore();
       }
       applyPostEffect(ctx, width, height, adjClip, localTime, fastMode);
+    }
+  };
+
+  for (const trackType of visualBottomToTop) {
+    if (trackType === 'video') drawVideoTrackLayer();
+    else if (trackType === 'overlay') drawOverlayTrackLayer();
+    else if (trackType === 'sticker') drawStickerTrackLayer();
+    else if (trackType === 'text') drawTextTrackLayer();
+    else if (trackType === 'adjustment') drawAdjustmentTrackLayer();
+  }
+
+  // Fallback if behind-subject text was active while video track was hidden or absent
+  if (activeBehindTextClips.length > 0 && !behindTextDrawn) {
+    for (const btc of activeBehindTextClips) {
+      const box = drawTextClip(ctx, width, height, btc, playheadTime - btc.startTime, scaleRatio);
+      if (box) boxes.push({ clipId: btc.id, ...box });
     }
   }
 

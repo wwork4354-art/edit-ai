@@ -18,12 +18,14 @@ import {
   Palette,
   Play,
   Plus,
+  RotateCcw,
   ScissorsLineDashed,
   Search,
   Shirt,
   Sparkles,
   Square,
   Sticker,
+  Trash2,
   Type,
   Upload,
   UserX,
@@ -107,6 +109,9 @@ interface LeftSidebarProps {
   onAddTextBehindPerson?: () => void;
   onUpdateEffectIntensity?: (val: number) => void;
   onQuickPlayAndAddSfx?: (mediaId: string) => void;
+  onDeleteMedia?: (mediaId: string) => void;
+  onRestoreDefaultSamples?: () => void;
+  deletedSamplesCount?: number;
 }
 
 const RAIL_TABS: { id: SidebarTab; label: string; Icon: React.FC<{ className?: string }> }[] = [
@@ -221,6 +226,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onAddTextBehindPerson,
   onUpdateEffectIntensity,
   onQuickPlayAndAddSfx,
+  onDeleteMedia,
+  onRestoreDefaultSamples,
+  deletedSamplesCount = 0,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'stock' | 'local'>('all');
@@ -387,7 +395,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       )}
 
       {/* Sleek scrollable bottom toolbar on mobile (<lg), vertical icon rail on desktop (>=lg) */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 h-14 bg-[#141418] border-t border-[#262630] flex flex-row items-center px-2 gap-1 overflow-x-auto touch-scroll-x no-scrollbar lg:static lg:w-16 lg:h-full lg:border-t-0 lg:border-r lg:border-[#25252D] lg:flex-col lg:px-0 lg:py-2 lg:gap-0.5 lg:overflow-y-auto shrink-0">
+      <nav className="fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] lg:pb-0 bg-[#141418] border-t border-[#262630] flex flex-row items-center px-2 gap-1 overflow-x-auto touch-scroll-x no-scrollbar lg:static lg:w-16 lg:h-full lg:border-t-0 lg:border-r lg:border-[#25252D] lg:flex-col lg:px-0 lg:py-2 lg:gap-0.5 lg:overflow-y-auto shrink-0">
         {RAIL_TABS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (
@@ -422,7 +430,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <div
         className={
           mobileDrawerOpen
-            ? 'fixed inset-x-0 bottom-14 z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#1A1A1F] border-t border-[#2F2F3C] rounded-t-2xl shadow-2xl gpu-layer mobile-sheet-enter lg:static lg:h-full lg:max-h-none lg:w-[288px] lg:rounded-none lg:shadow-none lg:border-t-0 overflow-hidden'
+            ? 'fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 h-[46vh] max-h-[420px] w-full flex flex-col bg-[#1A1A1F] border-t border-[#2F2F3C] rounded-t-2xl shadow-2xl gpu-layer mobile-sheet-enter lg:static lg:h-full lg:max-h-none lg:w-[288px] lg:rounded-none lg:shadow-none lg:border-t-0 overflow-hidden'
             : 'hidden lg:flex lg:w-[288px] lg:flex-col lg:h-full lg:bg-[#1A1A1F] overflow-hidden'
         }
       >
@@ -538,11 +546,31 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 ))}
               </div>
 
+              {onRestoreDefaultSamples && (
+                <button
+                  type="button"
+                  onClick={onRestoreDefaultSamples}
+                  disabled={deletedSamplesCount === 0}
+                  className={`w-full py-1.5 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    deletedSamplesCount > 0
+                      ? 'bg-[#20242E] hover:bg-[#2A303E] border-[#00E5D4]/45 text-[#00E5D4] cursor-pointer'
+                      : 'bg-[#17171D] border-[#262630] text-[#5F6473] cursor-default opacity-70'
+                  }`}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>
+                    {deletedSamplesCount > 0
+                      ? `Restore Default Samples (${deletedSamplesCount})`
+                      : 'Default Samples Active'}
+                  </span>
+                </button>
+              )}
+
               {filteredVisual.length === 0 ? (
-                <div className="py-8 text-center">
-                  <ImageIcon className="w-7 h-7 mx-auto text-[#474754] mb-2" />
+                <div className="py-8 text-center space-y-2">
+                  <ImageIcon className="w-7 h-7 mx-auto text-[#474754]" />
                   <p className="text-xs text-[#858A99]">
-                    No imported videos or photos yet.
+                    No videos or photos in this view.
                   </p>
                 </div>
               ) : (
@@ -580,11 +608,27 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           />
                         )}
 
-                        <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/75 text-[10px] font-mono tabular-nums text-white">
+                        <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/75 text-[10px] font-mono tabular-nums text-white z-10">
                           {item.duration.toFixed(1)}s
                         </span>
 
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+                        {onDeleteMedia && (
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteMedia(item.id);
+                            }}
+                            title="Delete permanently"
+                            aria-label={`Delete ${item.name}`}
+                            className="absolute top-1 right-1 z-20 p-1 rounded bg-black/75 hover:bg-rose-600 text-rose-300 hover:text-white transition-colors opacity-90 lg:opacity-0 lg:group-hover:opacity-100 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+
+                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 z-10">
                           <button
                             onClick={() =>
                               onAddMediaClip(item, 'video', { closeDrawerAndJump: true })
@@ -604,7 +648,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         </div>
                       </div>
 
-                      <div className="px-2 py-1.5">
+                      <div className="px-2 py-1.5 flex items-center justify-between gap-1">
                         <p className="text-[11px] font-medium text-[#D6D8DF] truncate">
                           {item.name}
                         </p>
@@ -1132,13 +1176,32 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          onClick={() => onAddMediaClip(audio, 'audio')}
-                          title="Add to Audio Track"
-                          className="p-1.5 rounded bg-[#2B2B35] hover:bg-[#10B981] text-[#D6D8DF] hover:text-[#0A1114] transition-colors shrink-0 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onDeleteMedia && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (previewingAudioId === audio.id) {
+                                  audioEngine.stopAll();
+                                  setPreviewingAudioId(null);
+                                }
+                                onDeleteMedia(audio.id);
+                              }}
+                              title="Delete permanently"
+                              aria-label={`Delete ${audio.name}`}
+                              className="p-1.5 rounded bg-[#2A2429] hover:bg-rose-600 text-rose-300 hover:text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => onAddMediaClip(audio, 'audio')}
+                            title="Add to Audio Track"
+                            className="p-1.5 rounded bg-[#2B2B35] hover:bg-[#10B981] text-[#D6D8DF] hover:text-[#0A1114] transition-colors shrink-0 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Film, Image as ImageIcon, Loader2, X } from 'lucide-react';
 import { ASPECT_RATIOS } from '../data/presets';
-import { AspectRatio, MediaItem, TimelineClip } from '../types/editor';
+import { AspectRatio, MediaItem, TimelineClip, TrackType } from '../types/editor';
 import { audioEngine } from '../utils/audioSynth';
 import { MediaCacheEntry, renderFrameToCanvas } from '../utils/canvasRenderer';
 import { AppLanguage, getTranslations } from '../utils/i18n';
@@ -20,6 +20,7 @@ interface ExportModalProps {
   mediaItems: MediaItem[];
   mediaCache: Map<string, MediaCacheEntry>;
   totalDuration: number;
+  trackOrder?: TrackType[];
 }
 
 type ExportResolution = '720p' | '1080p' | '2k' | '4k';
@@ -51,6 +52,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   mediaItems,
   mediaCache,
   totalDuration,
+  trackOrder,
 }) => {
   const t = getTranslations(lang);
   const [exportType, setExportType] = useState<'video' | 'image'>('video');
@@ -126,6 +128,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       syncVideoElementsToTime(playheadTime);
       renderFrameToCanvas(ctx, outW, outH, playheadTime, clips, mediaItems, mediaCache, bgColor, {
         isExporting: true,
+        trackOrder,
       });
 
       const mime = imageFormat === 'png' ? 'image/png' : 'image/jpeg';
@@ -234,6 +237,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         renderFrameToCanvas(ctx, outW, outH, currentSec, clips, mediaItems, mediaCache, bgColor, {
           isExporting: true,
+          trackOrder,
         });
 
         const pct = Math.min(99, Math.round((elapsedMs / durationMs) * 100));

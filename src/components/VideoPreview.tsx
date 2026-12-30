@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ASPECT_RATIOS } from '../data/presets';
-import { AspectRatio, MediaItem, TimelineClip } from '../types/editor';
+import { AspectRatio, MediaItem, TimelineClip, TrackType } from '../types/editor';
 import {
   formatTimecode,
   MediaCacheEntry,
@@ -42,6 +42,7 @@ interface VideoPreviewProps {
   bgColor: string;
   selectedClipId: string | null;
   masterMuted: boolean;
+  trackOrder?: TrackType[];
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onSelectClip: (clipId: string | null) => void;
@@ -51,7 +52,7 @@ interface VideoPreviewProps {
   onToggleMasterMute: () => void;
 }
 
-export const VideoPreview: React.FC<VideoPreviewProps> = ({
+const VideoPreviewInner: React.FC<VideoPreviewProps> = ({
   clips,
   mediaItems,
   mediaCache,
@@ -65,6 +66,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   bgColor,
   selectedClipId,
   masterMuted,
+  trackOrder,
   onTogglePlay,
   onSeek,
   onSelectClip,
@@ -94,8 +96,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
   // Smart proxy resolution during live preview & scrubbing (Full HD stays untouched for Export)
   const proxySize = useMemo(() => {
-    const maxPreviewDim = fastMode ? 540 : 880;
-    const scale = Math.min(fastMode ? 0.55 : 0.78, maxPreviewDim / Math.max(ratioSpec.width, ratioSpec.height));
+    const maxPreviewDim = fastMode ? 560 : 960;
+    const scale = Math.min(fastMode ? 0.56 : 0.85, maxPreviewDim / Math.max(ratioSpec.width, ratioSpec.height));
     const pw = Math.max(240, Math.round((ratioSpec.width * scale) / 2) * 2);
     const ph = Math.max(200, Math.round((ratioSpec.height * scale) / 2) * 2);
     return { width: pw, height: ph };
@@ -120,8 +122,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      const padW = Math.max(120, rect.width - 16);
-      const padH = Math.max(110, rect.height - 12);
+      const padW = Math.max(120, rect.width - 6);
+      const padH = Math.max(120, rect.height - 6);
       const targetRatio = ratioSpec.width / ratioSpec.height;
       let w = padW;
       let h = w / targetRatio;
@@ -159,6 +161,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         showGuides,
         isExporting: false,
         fastMode,
+        trackOrder,
       }
     );
   }, [
@@ -169,9 +172,9 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     bgColor,
     selectedClipId,
     showGuides,
-    stageSize,
     proxySize,
     fastMode,
+    trackOrder,
   ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -279,7 +282,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   return (
     <section
       ref={containerRef}
-      className="flex-1 min-w-0 min-h-[210px] sm:min-h-[260px] lg:min-h-0 flex flex-col bg-[#121215] select-none overflow-hidden"
+      className="flex-1 min-w-0 min-h-[265px] sm:min-h-[340px] lg:min-h-0 flex flex-col bg-[#121215] select-none overflow-hidden"
     >
       {/* Top Preview Mini-Header */}
       <div className="h-8 sm:h-9 px-3 border-b border-[#22222A] flex items-center justify-between shrink-0 bg-[#151519]">
@@ -323,7 +326,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       {/* Canvas Stage */}
       <div
         ref={stageRef}
-        className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-3 bg-[#0D0D10] relative overflow-hidden"
+        className="flex-1 min-h-0 flex items-center justify-center p-1 sm:p-2 bg-[#0D0D10] relative overflow-hidden"
       >
         <div
           style={{ width: stageSize.width, height: stageSize.height }}
@@ -423,3 +426,5 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     </section>
   );
 };
+
+export const VideoPreview = React.memo(VideoPreviewInner);

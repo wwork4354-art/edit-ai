@@ -291,4 +291,6 @@ export interface ProjectState {
   bgColor: string;
   clips: TimelineClip[];
   media: MediaItem[];
+  trackOrder?: TrackType[];
+  deletedBuiltInIds?: string[];
 }
